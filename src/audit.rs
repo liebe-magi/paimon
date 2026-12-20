@@ -1,8 +1,10 @@
 use crate::profile;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat};
 use std::{
+    collections::HashSet,
     fs::File,
     io::{self, Read},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -96,7 +98,7 @@ fn scan_text(label: &str, body: &str, terms: &[String], hits: &mut Vec<Hit>) {
     }
 }
 
-fn read_regular_at(dir: &File, name: &str) -> Result<String, String> {
+fn read_regular_at(dir: &File, name: &str) -> Result<(String, (u64, u64)), String> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let mut file = File::from(
         openat(dir, name, flags, Mode::empty()).map_err(|e| io::Error::from(e).to_string())?,
@@ -107,15 +109,23 @@ fn read_regular_at(dir: &File, name: &str) -> Result<String, String> {
     }
     let mut body = String::new();
     file.read_to_string(&mut body).map_err(|e| e.to_string())?;
-    Ok(body)
+    Ok((body, (meta.dev(), meta.ino())))
 }
 
 fn should_skip_entry(rel: &str) -> bool {
-    // 私有 Git 履歴は削除対象外として報告境界で案内し、Dreaming の排他ロックは対象外とする。
-    rel == ".git" || rel == "dreaming/.lock"
+    // 私有 Git 履歴は削除対象外として報告境界で案内し、Dreaming の排他ロックおよび一時ファイルは対象外とする。
+    rel == ".git"
+        || rel == "dreaming/.lock"
+        || (rel.starts_with("dreaming/.lock-") && rel.ends_with(".tmp"))
 }
 
-fn scan_dir(dir: &File, rel_prefix: &str, terms: &[String], report: &mut Report) {
+fn scan_dir(
+    dir: &File,
+    rel_prefix: &str,
+    terms: &[String],
+    scanned_inodes: &mut HashSet<(u64, u64)>,
+    report: &mut Report,
+) {
     let mut names = Vec::new();
     let entries = match Dir::read_from(dir) {
         Ok(entries) => entries,
@@ -174,13 +184,16 @@ fn scan_dir(dir: &File, rel_prefix: &str, terms: &[String], report: &mut Report)
         };
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::RegularFile => match read_regular_at(dir, &name) {
-                Ok(body) => scan_text(&rel, &body, terms, &mut report.hits),
+                Ok((body, file_id)) => {
+                    scanned_inodes.insert(file_id);
+                    scan_text(&rel, &body, terms, &mut report.hits);
+                }
                 Err(reason) => report.skipped.push(Skipped { label: rel, reason }),
             },
             FileType::Directory => {
                 let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
                 match openat(dir, name.as_str(), flags, Mode::empty()) {
-                    Ok(sub) => scan_dir(&File::from(sub), &rel, terms, report),
+                    Ok(sub) => scan_dir(&File::from(sub), &rel, terms, scanned_inodes, report),
                     Err(e) => report.skipped.push(Skipped {
                         label: rel,
                         reason: io::Error::from(e).to_string(),
@@ -195,7 +208,12 @@ fn scan_dir(dir: &File, rel_prefix: &str, terms: &[String], report: &mut Report)
     }
 }
 
-fn scan_output(path: &Path, terms: &[String], report: &mut Report) {
+fn scan_output(
+    path: &Path,
+    terms: &[String],
+    scanned_inodes: &HashSet<(u64, u64)>,
+    report: &mut Report,
+) {
     let label = format!("output:{}", path.display());
     let mut file = match profile::open_document(path) {
         Ok(file) => file,
@@ -224,6 +242,10 @@ fn scan_output(path: &Path, terms: &[String], report: &mut Report) {
         });
         return;
     }
+    // --output がプロファイル内の同一ファイルを指す場合は、二重計上を避ける。
+    if scanned_inodes.contains(&(meta.dev(), meta.ino())) {
+        return;
+    }
     let mut body = String::new();
     if let Err(e) = file.read_to_string(&mut body) {
         report.skipped.push(Skipped {
@@ -244,9 +266,10 @@ pub fn run(root: &Path, terms: &[String], output: Option<&Path>) -> Result<(), E
     );
 
     let mut report = Report::default();
-    scan_dir(&root_fd, "", &prepared, &mut report);
+    let mut scanned_inodes = HashSet::new();
+    scan_dir(&root_fd, "", &prepared, &mut scanned_inodes, &mut report);
     if let Some(path) = output {
-        scan_output(path, &prepared, &mut report);
+        scan_output(path, &prepared, &scanned_inodes, &mut report);
     }
 
     if report.hits.is_empty() && report.skipped.is_empty() {

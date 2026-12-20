@@ -1,4 +1,6 @@
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat_with, unlinkat};
+use rustix::fs::{
+    AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat, renameat_with, unlinkat,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -10,18 +12,22 @@ use std::{
 use thiserror::Error;
 
 const LOCK_FILE: &str = ".lock";
+pub const MIN_TTL_SECS: u64 = 60;
 pub const DEFAULT_TTL_SECS: u64 = 1800;
+pub const MAX_TTL_SECS: u64 = 7 * 24 * 60 * 60;
 
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("dreaming: {0}")]
     Io(#[from] io::Error),
+    #[error("ロックの有効期間は {MIN_TTL_SECS}〜{MAX_TTL_SECS} 秒の範囲で指定してください")]
+    InvalidTtl,
     #[error(
         "別の Dreaming が実行中です（{0}）。終了を待つか、異常終了後なら dreaming unlock --force で解除してください"
     )]
     Locked(String),
     #[error(
-        "ロックのトークンが一致しません。取得したトークンを確認するか --force を指定してください"
+        "ロックのトークンが一致しないか、すでに失効・解除されています。状態を確認するか --force を指定してください"
     )]
     Conflict,
 }
@@ -30,6 +36,14 @@ pub enum UnlockOutcome {
     NotLocked,
     Released,
     Forced(String),
+}
+
+fn validate_ttl(ttl_secs: Option<u64>) -> Result<u64, Error> {
+    let ttl = ttl_secs.unwrap_or(DEFAULT_TTL_SECS);
+    if !(MIN_TTL_SECS..=MAX_TTL_SECS).contains(&ttl) {
+        return Err(Error::InvalidTtl);
+    }
+    Ok(ttl)
 }
 
 fn open_dreaming_dir(root: &Path) -> io::Result<File> {
@@ -74,14 +88,22 @@ fn read_lock(dir: &File) -> io::Result<Option<String>> {
     }
 }
 
-fn parse_expires_at(body: &str) -> Option<u64> {
+fn parse_u64_field(body: &str, key: &str) -> Option<u64> {
     body.lines()
-        .find_map(|line| line.strip_prefix("expires_at_unix="))
+        .find_map(|line| line.strip_prefix(key))
         .and_then(|value| value.parse::<u64>().ok())
 }
 
+// expires_at_unix がない旧形式ロックは acquired_at_unix + DEFAULT_TTL_SECS で失効判定する。
+fn effective_expires_at(body: &str) -> Option<u64> {
+    parse_u64_field(body, "expires_at_unix=").or_else(|| {
+        parse_u64_field(body, "acquired_at_unix=")
+            .map(|acquired| acquired.saturating_add(DEFAULT_TTL_SECS))
+    })
+}
+
 fn is_expired(body: &str, now_secs: u64) -> bool {
-    parse_expires_at(body).is_some_and(|exp| exp <= now_secs)
+    effective_expires_at(body).is_some_and(|exp| exp <= now_secs)
 }
 
 // 競合エラーや強制解除メッセージにトークンを含めない。
@@ -91,7 +113,7 @@ fn describe_lock(body: &str, now_secs: u64) -> String {
         .filter(|line| !line.starts_with("token=") && !line.is_empty())
         .map(str::to_owned)
         .collect();
-    if let Some(exp) = parse_expires_at(body) {
+    if let Some(exp) = effective_expires_at(body) {
         let state = if exp <= now_secs { "expired" } else { "active" };
         details.push(format!("state={state}"));
     }
@@ -102,54 +124,92 @@ fn describe_lock(body: &str, now_secs: u64) -> String {
     }
 }
 
+fn write_temp_lock(dir: &File, temp_name: &str, payload: &str) -> io::Result<()> {
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+    let mut file = File::from(openat(dir, temp_name, flags, Mode::RUSR | Mode::WUSR)?);
+    let write_res = (|| {
+        file.write_all(payload.as_bytes())?;
+        file.sync_all()
+    })();
+    if write_res.is_err() {
+        let _ = unlinkat(dir, temp_name, AtFlags::empty());
+    }
+    write_res
+}
+
 pub fn lock(root: &Path, ttl_secs: Option<u64>) -> Result<String, Error> {
-    let ttl = ttl_secs.unwrap_or(DEFAULT_TTL_SECS);
+    let ttl = validate_ttl(ttl_secs)?;
     let dir = open_dreaming_dir(root)?;
+
+    // 失効ロックの点検・回収・時刻取得・新規ロック公開を親ディレクトリのロックで直列化する。
+    dir.lock()?;
     let now = now_duration();
     let now_secs = now.as_secs();
+    if let Some(existing) = read_lock(&dir)? {
+        if is_expired(&existing, now_secs) {
+            unlinkat(&dir, LOCK_FILE, AtFlags::empty()).map_err(io::Error::from)?;
+        } else {
+            return Err(Error::Locked(describe_lock(&existing, now_secs)));
+        }
+    }
+
     let expires_secs = now_secs.saturating_add(ttl);
     let token = generate_token(now.as_nanos())?;
     let payload = format!(
         "token={token}\npid={}\nacquired_at_unix={now_secs}\nexpires_at_unix={expires_secs}\n",
         std::process::id(),
     );
+    // PID 再利用時の衝突を防ぐため、一時ファイル名にトークン由来のランダム接尾辞を含める。
+    let temp = format!(".lock-{}-{}.tmp", std::process::id(), &token[..16]);
+    write_temp_lock(&dir, &temp, &payload)?;
 
-    // 一時ファイルへ書き切ってから原子配置し、空や書きかけのロックファイルを残さない。
-    let temp = format!(".lock-{}.tmp", std::process::id());
-    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
-    let mut file =
-        File::from(openat(&dir, &temp, flags, Mode::RUSR | Mode::WUSR).map_err(io::Error::from)?);
-    let result = (|| {
-        file.write_all(payload.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-
-        // 失効ロックの点検・回収と新規ロックの公開を親ディレクトリのロックで直列化する。
-        dir.lock()?;
-        if let Some(existing) = read_lock(&dir)? {
-            if is_expired(&existing, now_secs) {
-                unlinkat(&dir, LOCK_FILE, AtFlags::empty()).map_err(io::Error::from)?;
-            } else {
-                return Err(Error::Locked(describe_lock(&existing, now_secs)));
-            }
+    match renameat_with(&dir, &temp, &dir, LOCK_FILE, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(token),
+        Err(rustix::io::Errno::EXIST) => {
+            let _ = unlinkat(&dir, &temp, AtFlags::empty());
+            let summary = read_lock(&dir)
+                .ok()
+                .flatten()
+                .map(|b| describe_lock(&b, now_secs))
+                .unwrap_or_else(|| "詳細不明".to_owned());
+            Err(Error::Locked(summary))
         }
-        match renameat_with(&dir, &temp, &dir, LOCK_FILE, RenameFlags::NOREPLACE) {
-            Ok(()) => Ok(token),
-            Err(rustix::io::Errno::EXIST) => {
-                let summary = read_lock(&dir)
-                    .ok()
-                    .flatten()
-                    .map(|b| describe_lock(&b, now_secs))
-                    .unwrap_or_else(|| "詳細不明".to_owned());
-                Err(Error::Locked(summary))
-            }
-            Err(e) => Err(Error::Io(e.into())),
+        Err(e) => {
+            let _ = unlinkat(&dir, &temp, AtFlags::empty());
+            Err(Error::Io(e.into()))
         }
-    })();
-    if result.is_err() {
-        let _ = unlinkat(&dir, &temp, AtFlags::empty());
     }
-    result
+}
+
+pub fn renew(root: &Path, token: &str, ttl_secs: Option<u64>) -> Result<u64, Error> {
+    let ttl = validate_ttl(ttl_secs)?;
+    let dir = open_dreaming_dir(root)?;
+    dir.lock()?;
+    let Some(body) = read_lock(&dir)? else {
+        return Err(Error::Conflict);
+    };
+    let saved = body.lines().find_map(|line| line.strip_prefix("token="));
+    if saved != Some(token) {
+        return Err(Error::Conflict);
+    }
+
+    let now = now_duration();
+    let now_secs = now.as_secs();
+    let acquired = parse_u64_field(&body, "acquired_at_unix=").unwrap_or(now_secs);
+    let expires_secs = now_secs.saturating_add(ttl);
+    let payload = format!(
+        "token={token}\npid={}\nacquired_at_unix={acquired}\nexpires_at_unix={expires_secs}\n",
+        std::process::id(),
+    );
+    let nonce = generate_token(now.as_nanos())?;
+    let temp = format!(".lock-{}-{}.tmp", std::process::id(), &nonce[..16]);
+    write_temp_lock(&dir, &temp, &payload)?;
+
+    if let Err(e) = renameat(&dir, &temp, &dir, LOCK_FILE) {
+        let _ = unlinkat(&dir, &temp, AtFlags::empty());
+        return Err(Error::Io(e.into()));
+    }
+    Ok(expires_secs)
 }
 
 pub fn unlock(root: &Path, token: Option<&str>, force: bool) -> Result<UnlockOutcome, Error> {

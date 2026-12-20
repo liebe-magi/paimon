@@ -61,6 +61,11 @@ fn dreaming_lock_prevents_concurrent_runs_and_reclaims_expired_locks() {
     success(root, &["init", "guide"]);
     let guide = root.join("guide");
 
+    // 範囲外の --ttl は拒否する。
+    for bad_ttl in ["0", "59", "604801", "18446744073709551615"] {
+        assert!(failure(&guide, &["dreaming", "lock", "--ttl", bad_ttl]).contains("60〜604800"));
+    }
+
     let token = success(&guide, &["dreaming", "lock"]);
     let token = token.trim().to_owned();
     assert_eq!(token.len(), 64);
@@ -76,26 +81,47 @@ fn dreaming_lock_prevents_concurrent_runs_and_reclaims_expired_locks() {
     assert!(err.contains("expires_at_unix="));
     assert!(!err.contains(&token));
 
+    // 正しいトークンで延長でき、誤トークン・範囲外 TTL は拒否する。
+    let renewed = success(&guide, &["dreaming", "renew", &token, "--ttl", "3600"]);
+    assert!(renewed.contains("延長しました") && !renewed.contains(&token));
+    failure(&guide, &["dreaming", "renew", "wrong-token"]);
+    failure(&guide, &["dreaming", "renew", &token, "--ttl", "10"]);
+
     // 不一致トークンでは解除できない。
     failure(&guide, &["dreaming", "unlock", "wrong-token"]);
     assert!(lock_file.exists());
 
-    // 正しいトークンで解除でき、再取得できる。
+    // 正しいトークンで解除でき、未ロック時の renew は競合エラーになる。
     assert!(success(&guide, &["dreaming", "unlock", &token]).contains("解除しました"));
     assert!(!lock_file.exists());
+    failure(&guide, &["dreaming", "renew", &token]);
     assert!(success(&guide, &["dreaming", "unlock", "--force"]).contains("設定されていません"));
 
-    // TTL 失効済みのロックは次回 lock 時に自動回収される。
-    let expired = success(&guide, &["dreaming", "lock", "--ttl", "0"]);
-    let expired = expired.trim().to_owned();
+    // 失効済みのロック（expires_at_unix 過去値）は次回 lock 時に自動回収される。
+    fs::write(
+        &lock_file,
+        "token=expired-token\npid=1\nacquired_at_unix=1\nexpires_at_unix=1\n",
+    )
+    .unwrap();
     let reclaimed = success(&guide, &["dreaming", "lock"]);
     let reclaimed = reclaimed.trim().to_owned();
-    assert_ne!(reclaimed, expired);
+    assert_ne!(reclaimed, "expired-token");
 
     // --force は保持者情報を示しつつトークンを漏らさず解除する。
     let forced = success(&guide, &["dreaming", "unlock", "--force"]);
     assert!(forced.contains("強制解除しました") && forced.contains("pid="));
     assert!(!forced.contains(&reclaimed));
+
+    // 旧形式ロック（expires_at_unix なし）も acquired_at_unix + DEFAULT_TTL で失効回収される。
+    fs::write(
+        &lock_file,
+        "token=legacy-token\npid=1\nacquired_at_unix=1\n",
+    )
+    .unwrap();
+    let from_legacy = success(&guide, &["dreaming", "lock"]);
+    let from_legacy = from_legacy.trim().to_owned();
+    assert_ne!(from_legacy, "legacy-token");
+    success(&guide, &["dreaming", "unlock", &from_legacy]);
 
     // dreaming ディレクトリがシンボリックリンクなら拒否する。
     success(root, &["init", "other"]);
@@ -146,9 +172,14 @@ fn audit_continues_past_unreadable_entries_applies_nfkc_and_hides_terms() {
     .unwrap();
     // ルート直下の追加ファイルも走査対象。
     fs::write(guide.join("extra.md"), "追加メモ: カメラ\n").unwrap();
-    // .git と dreaming/.lock は対象外。
+    // .git・dreaming/.lock・一時ロックファイルは対象外。
     fs::create_dir(guide.join(".git")).unwrap();
     fs::write(guide.join(".git/COMMIT_EDITMSG"), "camera-a\n").unwrap();
+    fs::write(
+        guide.join("dreaming/.lock-99999-deadbeef.tmp"),
+        "camera-a\n",
+    )
+    .unwrap();
     let lock_token = success(&guide, &["dreaming", "lock"]);
 
     // 非 UTF-8 バイナリとリンクがあっても走査を止めず、既検出ヒットと未点検一覧を両方返す。
@@ -187,7 +218,7 @@ fn audit_continues_past_unreadable_entries_applies_nfkc_and_hides_terms() {
     ] {
         assert!(err.contains(expected), "{expected} missing in:\n{err}");
     }
-    // 秘密本文・検索語・.git は出力に出ない。
+    // 秘密本文・検索語・.git・一時ロックファイルは出力に出ない。
     for forbidden in [
         secret_body,
         "camera-a",
@@ -195,9 +226,25 @@ fn audit_continues_past_unreadable_entries_applies_nfkc_and_hides_terms() {
         "カメラ",
         "バンド",
         ".git",
+        ".lock-99999-deadbeef.tmp",
     ] {
         assert!(!err.contains(forbidden), "{forbidden} leaked in:\n{err}");
     }
+
+    // --output がプロファイル内の同一ファイルを指す場合は二重計上しない。
+    let inside_err = failure(
+        root,
+        &[
+            "--dir",
+            "guide",
+            "audit",
+            "camera-a",
+            "--output",
+            "guide/AGENTS.md",
+        ],
+    );
+    assert!(inside_err.contains("AGENTS.md:1"));
+    assert!(!inside_err.contains("output:guide/AGENTS.md"));
 
     // 残存と未点検項目をすべて整理して再生成すれば 0 件で成功する。
     fs::write(guide.join("AGENTS.md"), "規約: 変更後\n").unwrap();

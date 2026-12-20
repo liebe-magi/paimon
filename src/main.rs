@@ -76,7 +76,15 @@ enum Command {
 enum DreamingCommand {
     /// プロファイルの Dreaming 排他ロックを取得し、トークンを出力する
     Lock {
-        /// ロックの有効期間（秒、既定: 1800）。期限切れのロックは次回取得時に自動回収される
+        /// ロックの有効期間（秒、60〜604800、既定: 1800）。期限切れのロックは次回取得時に自動回収される
+        #[arg(long, value_name = "SECS")]
+        ttl: Option<u64>,
+    },
+    /// 保持中のトークンで Dreaming 排他ロックの有効期限を延長する
+    Renew {
+        /// lock 時に受け取ったトークン
+        token: String,
+        /// 延長後の有効期間（秒、60〜604800、既定: 1800）
         #[arg(long, value_name = "SECS")]
         ttl: Option<u64>,
     },
@@ -228,6 +236,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 DreamingCommand::Lock { ttl } => {
                     let token = dreaming::lock(dir, ttl)?;
                     format!("{token}\n")
+                }
+                DreamingCommand::Renew { token, ttl } => {
+                    let expires = dreaming::renew(dir, &token, ttl)?;
+                    format!("Dreaming ロックを延長しました（expires_at_unix={expires}）\n")
                 }
                 DreamingCommand::Unlock { token, force } => {
                     match dreaming::unlock(dir, token.as_deref(), force)? {

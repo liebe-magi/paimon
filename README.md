@@ -38,7 +38,7 @@ target/debug/paimon --dir "$agent" context
 | `paimon [--dir <path>] working show <name> [--with-revision]` | Markdown 本文を表示する。オプションで先頭に版を一行追加する |
 | `paimon [--dir <path>] working save <name> [--if-match <revision>]` | 標準入力からメモを新規作成する。更新時は読んだ版を指定する |
 | `paimon [--dir <path>] working remove <name> --if-match <revision>` | 確認した版と一致する場合だけ完了した作業メモを削除する |
-| `paimon [--dir <path>] dreaming lock [--ttl <secs>]` / `unlock <token \| --force>` | エージェント側の Dreaming の任意協力ロック（既定 TTL 1800 秒）を取得・解除する |
+| `paimon [--dir <path>] dreaming lock [--ttl <secs>]` / `renew <token> [--ttl <secs>]` / `unlock <token \| --force>` | エージェント側の Dreaming の任意協力ロック（60〜604800 秒、既定 1800 秒）を取得・延長・解除する |
 | `paimon [--dir <path>] audit <term>... [--output <file>]` | 世界樹での忘却（物理削除）後に、プロファイル全体と生成物の残存箇所を NFKC＋小文字化で点検する（本文・検索語は出力しない） |
 | `paimon skill show [paimon \| dreaming] [--with-revision]` | バイナリ同梱の公式 Skill を表示する。`--with-revision` で先頭に SHA-256 を添える |
 | `paimon skill check <file> [paimon \| dreaming]` | ローカル配置した Skill ファイルがバイナリ同梱版と一致するか検証する |
