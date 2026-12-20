@@ -30,6 +30,8 @@ fn build_keeps_personality_but_references_live_data_by_absolute_path() {
     assert!(!preview.contains("非公開"));
     assert!(preview.contains("接続は未指定"));
     assert!(!preview.contains("memory_get"));
+    assert!(!preview.contains("memory_record"));
+    assert!(preview.contains("自律的に追記") && preview.contains("短く報告"));
     for name in ["USER.md", "MEMORY.md"] {
         assert!(preview.contains(&format!("`{}`", guide.join(name).display())));
     }
@@ -85,6 +87,8 @@ fn rebuild_updates_one_private_file_for_both_clients() {
     assert!(!updated.contains("元の方針"));
     assert!(updated.contains("`test-tree`"));
     assert!(updated.contains("memory_get") && updated.contains("memory_search"));
+    assert!(updated.contains("memory_record") && updated.contains("memory_correct"));
+    assert!(updated.contains("自律的に記録・更新") && updated.contains("短く報告"));
     assert!(!updated.contains("private-comment"));
     for name in ["codex/AGENTS.md", "gemini/GEMINI.md"] {
         let link = root.join(name);
