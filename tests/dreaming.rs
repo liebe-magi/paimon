@@ -97,12 +97,13 @@ fn dreaming_lock_prevents_concurrent_runs_and_reclaims_expired_locks() {
     failure(&guide, &["dreaming", "renew", &token]);
     assert!(success(&guide, &["dreaming", "unlock", "--force"]).contains("設定されていません"));
 
-    // 失効済みのロック（expires_at_unix 過去値）は次回 lock 時に自動回収される。
+    // 失効済みのロック（expires_at_unix 過去値）は renew できず、次回 lock 時に自動回収される。
     fs::write(
         &lock_file,
         "token=expired-token\npid=1\nacquired_at_unix=1\nexpires_at_unix=1\n",
     )
     .unwrap();
+    failure(&guide, &["dreaming", "renew", "expired-token"]);
     let reclaimed = success(&guide, &["dreaming", "lock"]);
     let reclaimed = reclaimed.trim().to_owned();
     assert_ne!(reclaimed, "expired-token");

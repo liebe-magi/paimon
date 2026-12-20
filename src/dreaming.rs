@@ -113,15 +113,13 @@ fn describe_lock(body: &str, now_secs: u64) -> String {
         .filter(|line| !line.starts_with("token=") && !line.is_empty())
         .map(str::to_owned)
         .collect();
-    if let Some(exp) = effective_expires_at(body) {
-        let state = if exp <= now_secs { "expired" } else { "active" };
-        details.push(format!("state={state}"));
-    }
-    if details.is_empty() {
-        "詳細不明".to_owned()
-    } else {
-        details.join(", ")
-    }
+    let state = match effective_expires_at(body) {
+        Some(exp) if exp <= now_secs => "expired",
+        Some(_) => "active",
+        None => "unknown",
+    };
+    details.push(format!("state={state}"));
+    details.join(", ")
 }
 
 fn write_temp_lock(dir: &File, temp_name: &str, payload: &str) -> io::Result<()> {
@@ -188,13 +186,14 @@ pub fn renew(root: &Path, token: &str, ttl_secs: Option<u64>) -> Result<u64, Err
     let Some(body) = read_lock(&dir)? else {
         return Err(Error::Conflict);
     };
+    let now = now_duration();
+    let now_secs = now.as_secs();
     let saved = body.lines().find_map(|line| line.strip_prefix("token="));
-    if saved != Some(token) {
+    // すでに失効したロックは延長せず競合扱いとし、Irminsul 側と契約を揃える。
+    if saved != Some(token) || is_expired(&body, now_secs) {
         return Err(Error::Conflict);
     }
 
-    let now = now_duration();
-    let now_secs = now.as_secs();
     let acquired = parse_u64_field(&body, "acquired_at_unix=").unwrap_or(now_secs);
     let expires_secs = now_secs.saturating_add(ttl);
     let payload = format!(

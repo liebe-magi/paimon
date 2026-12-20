@@ -530,6 +530,7 @@ fn forget_and_profile_audit_prevent_restoring_deleted_memories() {
             "--chain",
             "--reason",
             "本人の明示的な忘却依頼",
+            "--yes",
         ])
         .output()
         .unwrap();
