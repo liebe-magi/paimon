@@ -75,7 +75,11 @@ enum Command {
 #[derive(Subcommand)]
 enum DreamingCommand {
     /// プロファイルの Dreaming 排他ロックを取得し、トークンを出力する
-    Lock,
+    Lock {
+        /// ロックの有効期間（秒、既定: 1800）。期限切れのロックは次回取得時に自動回収される
+        #[arg(long, value_name = "SECS")]
+        ttl: Option<u64>,
+    },
     /// 取得したトークン（または --force）で Dreaming 排他ロックを解除する
     Unlock {
         /// lock 時に受け取ったトークン
@@ -221,15 +225,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Dreaming(command) => {
             profile::load_config(dir)?;
             match command {
-                DreamingCommand::Lock => {
-                    let token = dreaming::lock(dir)?;
+                DreamingCommand::Lock { ttl } => {
+                    let token = dreaming::lock(dir, ttl)?;
                     format!("{token}\n")
                 }
                 DreamingCommand::Unlock { token, force } => {
-                    if dreaming::unlock(dir, token.as_deref(), force)? {
-                        "Dreaming ロックを解除しました\n".to_owned()
-                    } else {
-                        "Dreaming ロックは設定されていません\n".to_owned()
+                    match dreaming::unlock(dir, token.as_deref(), force)? {
+                        dreaming::UnlockOutcome::Released => {
+                            "Dreaming ロックを解除しました\n".to_owned()
+                        }
+                        dreaming::UnlockOutcome::Forced(summary) => {
+                            format!("Dreaming ロックを強制解除しました（{summary}）\n")
+                        }
+                        dreaming::UnlockOutcome::NotLocked => {
+                            "Dreaming ロックは設定されていません\n".to_owned()
+                        }
                     }
                 }
             }

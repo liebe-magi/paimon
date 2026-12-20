@@ -55,7 +55,7 @@ fn skill_show_and_check_match_repository_skills_and_detect_drift() {
 }
 
 #[test]
-fn dreaming_lock_prevents_concurrent_runs_and_checks_token() {
+fn dreaming_lock_prevents_concurrent_runs_and_reclaims_expired_locks() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     success(root, &["init", "guide"]);
@@ -73,6 +73,7 @@ fn dreaming_lock_prevents_concurrent_runs_and_checks_token() {
     // 2重ロックは拒否し、トークン自体はエラーに漏らさない。
     let err = failure(&guide, &["dreaming", "lock"]);
     assert!(err.contains("別の Dreaming が実行中"));
+    assert!(err.contains("expires_at_unix="));
     assert!(!err.contains(&token));
 
     // 不一致トークンでは解除できない。
@@ -84,9 +85,17 @@ fn dreaming_lock_prevents_concurrent_runs_and_checks_token() {
     assert!(!lock_file.exists());
     assert!(success(&guide, &["dreaming", "unlock", "--force"]).contains("設定されていません"));
 
-    let second = success(&guide, &["dreaming", "lock"]);
-    assert_ne!(second.trim(), token);
-    assert!(success(&guide, &["dreaming", "unlock", "--force"]).contains("解除しました"));
+    // TTL 失効済みのロックは次回 lock 時に自動回収される。
+    let expired = success(&guide, &["dreaming", "lock", "--ttl", "0"]);
+    let expired = expired.trim().to_owned();
+    let reclaimed = success(&guide, &["dreaming", "lock"]);
+    let reclaimed = reclaimed.trim().to_owned();
+    assert_ne!(reclaimed, expired);
+
+    // --force は保持者情報を示しつつトークンを漏らさず解除する。
+    let forced = success(&guide, &["dreaming", "unlock", "--force"]);
+    assert!(forced.contains("強制解除しました") && forced.contains("pid="));
+    assert!(!forced.contains(&reclaimed));
 
     // dreaming ディレクトリがシンボリックリンクなら拒否する。
     success(root, &["init", "other"]);
@@ -96,22 +105,28 @@ fn dreaming_lock_prevents_concurrent_runs_and_checks_token() {
 }
 
 #[test]
-fn audit_detects_mentions_across_profile_and_output_without_leaking_body() {
+fn audit_continues_past_unreadable_entries_applies_nfkc_and_hides_terms() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     success(root, &["init", "guide"]);
     let guide = root.join("guide");
     let secret_body = "極秘メモ本文-SECRET-BODY-999";
+    let secret_id = "11111111-2222-3333-4444-555555555555";
 
     fs::write(
         guide.join("AGENTS.md"),
         format!("規約: camera-a に注意 ({secret_body})\n"),
     )
     .unwrap();
-    fs::write(guide.join("MEMORY.md"), "撮影機材は CAMERA-A を参照する\n").unwrap();
+    // 全角英数・半角カナ・NFD 分離濁点も NFKC 正規化で検出する。
+    fs::write(
+        guide.join("MEMORY.md"),
+        "撮影機材は ＣＡＭＥＲＡ-a と ｶﾒﾗ と ハ\u{3099}ンド を参照する\n",
+    )
+    .unwrap();
     fs::write(
         guide.join("memory/index/gear.md"),
-        "記録 ID 11111111-2222-3333-4444-555555555555 を確認\n",
+        format!("記録 ID {secret_id} を確認\n"),
     )
     .unwrap();
     fs::write(
@@ -126,9 +141,20 @@ fn audit_detects_mentions_across_profile_and_output_without_leaking_body() {
     .unwrap();
     fs::write(
         guide.join("dreaming/proposals/note.md"),
-        "提案: 11111111-2222-3333-4444-555555555555 関連\n",
+        format!("提案: {secret_id} 関連\n"),
     )
     .unwrap();
+    // ルート直下の追加ファイルも走査対象。
+    fs::write(guide.join("extra.md"), "追加メモ: カメラ\n").unwrap();
+    // .git と dreaming/.lock は対象外。
+    fs::create_dir(guide.join(".git")).unwrap();
+    fs::write(guide.join(".git/COMMIT_EDITMSG"), "camera-a\n").unwrap();
+    let lock_token = success(&guide, &["dreaming", "lock"]);
+
+    // 非 UTF-8 バイナリとリンクがあっても走査を止めず、既検出ヒットと未点検一覧を両方返す。
+    fs::write(guide.join("skills/icon.bin"), [0xff, 0xfe, 0x00]).unwrap();
+    symlink("../../SOUL.md", guide.join("memory/index/link.md")).unwrap();
+
     success(root, &["--dir", "guide", "build", "--output", "AGENTS.md"]);
 
     let err = failure(
@@ -138,33 +164,51 @@ fn audit_detects_mentions_across_profile_and_output_without_leaking_body() {
             "guide",
             "audit",
             "camera-a",
-            "11111111-2222-3333-4444-555555555555",
+            secret_id,
+            "カメラ",
+            "バンド",
             "--output",
             "AGENTS.md",
         ],
     );
-    for expected_path in [
+    for expected in [
+        "残存が見つかりました",
+        "点検できなかった項目があります",
         "AGENTS.md:1",
         "MEMORY.md:1",
+        "extra.md:1",
         "memory/index/gear.md:1",
         "memory/working/trip.md:1",
         "dreaming/reports/2026-12-20.md:1",
         "dreaming/proposals/note.md:1",
+        "output:AGENTS.md:",
+        "skills/icon.bin:",
+        "memory/index/link.md:",
     ] {
-        assert!(
-            err.contains(expected_path),
-            "{expected_path} missing in {err}"
-        );
+        assert!(err.contains(expected), "{expected} missing in:\n{err}");
     }
-    assert!(!err.contains(secret_body), "body leaked: {err}");
+    // 秘密本文・検索語・.git は出力に出ない。
+    for forbidden in [
+        secret_body,
+        "camera-a",
+        secret_id,
+        "カメラ",
+        "バンド",
+        ".git",
+    ] {
+        assert!(!err.contains(forbidden), "{forbidden} leaked in:\n{err}");
+    }
 
-    // 残存をすべて整理して再生成すれば 0 件で成功する。
+    // 残存と未点検項目をすべて整理して再生成すれば 0 件で成功する。
     fs::write(guide.join("AGENTS.md"), "規約: 変更後\n").unwrap();
     fs::write(guide.join("MEMORY.md"), "索引は空\n").unwrap();
+    fs::remove_file(guide.join("extra.md")).unwrap();
     fs::remove_file(guide.join("memory/index/gear.md")).unwrap();
+    fs::remove_file(guide.join("memory/index/link.md")).unwrap();
     fs::remove_file(guide.join("memory/working/trip.md")).unwrap();
     fs::remove_file(guide.join("dreaming/reports/2026-12-20.md")).unwrap();
     fs::remove_file(guide.join("dreaming/proposals/note.md")).unwrap();
+    fs::remove_file(guide.join("skills/icon.bin")).unwrap();
     success(root, &["--dir", "guide", "build", "--output", "AGENTS.md"]);
 
     assert!(
@@ -175,16 +219,19 @@ fn audit_detects_mentions_across_profile_and_output_without_leaking_body() {
                 "guide",
                 "audit",
                 "camera-a",
-                "11111111-2222-3333-4444-555555555555",
+                secret_id,
+                "カメラ",
+                "バンド",
                 "--output",
                 "AGENTS.md",
             ]
         )
         .contains("残存は見つかりませんでした")
     );
+    success(&guide, &["dreaming", "unlock", lock_token.trim()]);
 
-    // 空白だけの語やシンボリックリンクは拒否する。
-    failure(root, &["--dir", "guide", "audit", "   "]);
-    symlink("../../SOUL.md", guide.join("memory/index/link.md")).unwrap();
-    failure(root, &["--dir", "guide", "audit", "camera-a"]);
+    // 空白のみ・改行を含む検索語は拒否する。
+    for invalid in ["   ", "camera\na", "camera\ra"] {
+        failure(root, &["--dir", "guide", "audit", invalid]);
+    }
 }

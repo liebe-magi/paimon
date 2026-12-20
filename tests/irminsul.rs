@@ -126,7 +126,7 @@ fn init_profile(root: &Path, name: &str, role: &str) {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0 の実行ファイルが必要（README.md 参照）"]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
 fn resume_after_sale_on_another_connection() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -242,7 +242,7 @@ fn resume_after_sale_on_another_connection() {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0 の実行ファイルが必要（README.md 参照）"]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
 fn correction_keeps_the_original_reference_for_history_only() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -300,7 +300,7 @@ fn correction_keeps_the_original_reference_for_history_only() {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0 の実行ファイルが必要（README.md 参照）"]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
 fn concurrent_access_occurrences_and_topic_rename_with_dreaming() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -383,10 +383,12 @@ fn concurrent_access_occurrences_and_topic_rename_with_dreaming() {
     let usual = client.call("memory_get", json!({"key": "camera-a"}));
     let recs = usual["records"].as_array().unwrap();
     assert_eq!(recs.len(), 2);
-    assert_eq!(recs[0]["status"], "current");
-    assert_eq!(recs[0]["temporal_kind"], "interval");
-    assert_eq!(recs[1]["status"], "occurred");
-    assert_eq!(recs[1]["temporal_kind"], "occurrence");
+    let found_state = recs.iter().find(|r| r["id"] == state_rec["id"]).unwrap();
+    let found_obs = recs.iter().find(|r| r["id"] == obs_rec["id"]).unwrap();
+    assert_eq!(found_state["status"], "current");
+    assert_eq!(found_state["temporal_kind"], "interval");
+    assert_eq!(found_obs["status"], "occurred");
+    assert_eq!(found_obs["temporal_kind"], "occurrence");
 
     let exact_at = client.call(
         "memory_get",
@@ -469,7 +471,7 @@ fn concurrent_access_occurrences_and_topic_rename_with_dreaming() {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0 の実行ファイルが必要（README.md 参照）"]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
 fn forget_and_profile_audit_prevent_restoring_deleted_memories() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -582,6 +584,8 @@ fn forget_and_profile_audit_prevent_restoring_deleted_memories() {
     assert!(audit_err.contains("memory/index/secret.md:1"));
     assert!(audit_err.contains("memory/working/trip.md:2"));
     assert!(!audit_err.contains("夜明けの星"));
+    assert!(!audit_err.contains("secret-item"));
+    assert!(!audit_err.contains(&mem_id));
 
     // 残存を整理すれば audit・check とも通り、再開時の文脈にも削除済み情報は出ない。
     fs::write(guide.join("MEMORY.md"), "特記事項なし\n").unwrap();

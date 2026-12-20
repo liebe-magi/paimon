@@ -8,7 +8,7 @@ P.A.I.M.O.N（Paimon）は、使うモデルやクライアントが変わって
 
 > **標準メモリとの共存・分離の前提**
 >
-> Paimon でプロファイルを切り替えても、クライアント製品（Codex・Antigravity・T3 Code 等）が独自に持つ標準メモリや会話履歴の分離はクライアント側の設定に依存し、Paimon CLI から強制・自動変更できません。別プロファイルや旧セッションの記憶を混ぜたくない場合は、**新規会話**を使い、クライアント側の標準メモリ設定を事前に確認してください。
+> Paimon でプロファイルを切り替えても、クライアント製品（Codex・Antigravity・T3 Code 等）が独自に持つ標準メモリや会話履歴の分離はクライアント側の設定に依存し、Paimon CLI から強制・自動変更できません。別プロファイルや旧セッションの記憶分離が必須な用途では、**新規会話**を使うことに加え、**クライアント側の標準メモリを無効化することを既定の推奨**とします（有効のままの併用はクライアント側の入力組み立てによる漏洩リスクが残る例外扱いです）。
 >
 > もし標準メモリから古い手掛かりが想起されても、**本人の事実・所有状況・判断理由の根拠は世界樹（Irminsul）の現行記録と出典**、**人格・行動原則・承認条件の根拠は選択したプロファイル**を優先します。クライアント別の確認手順は[導入・分離チェックリスト](docs/runtime.md#クライアント別の導入・分離チェックリスト)を参照してください。
 
@@ -38,8 +38,8 @@ target/debug/paimon --dir "$agent" context
 | `paimon [--dir <path>] working show <name> [--with-revision]` | Markdown 本文を表示する。オプションで先頭に版を一行追加する |
 | `paimon [--dir <path>] working save <name> [--if-match <revision>]` | 標準入力からメモを新規作成する。更新時は読んだ版を指定する |
 | `paimon [--dir <path>] working remove <name> --if-match <revision>` | 確認した版と一致する場合だけ完了した作業メモを削除する |
-| `paimon [--dir <path>] dreaming lock` / `unlock <token \| --force>` | エージェント側の Dreaming（内省・索引棚卸し）の排他ロックを取得・解除する |
-| `paimon [--dir <path>] audit <term>... [--output <file>]` | 世界樹での忘却（物理削除）後に、プロファイル一式と生成物の残存箇所（パスと行番号）を点検する |
+| `paimon [--dir <path>] dreaming lock [--ttl <secs>]` / `unlock <token \| --force>` | エージェント側の Dreaming の任意協力ロック（既定 TTL 1800 秒）を取得・解除する |
+| `paimon [--dir <path>] audit <term>... [--output <file>]` | 世界樹での忘却（物理削除）後に、プロファイル全体と生成物の残存箇所を NFKC＋小文字化で点検する（本文・検索語は出力しない） |
 | `paimon skill show [paimon \| dreaming] [--with-revision]` | バイナリ同梱の公式 Skill を表示する。`--with-revision` で先頭に SHA-256 を添える |
 | `paimon skill check <file> [paimon \| dreaming]` | ローカル配置した Skill ファイルがバイナリ同梱版と一致するか検証する |
 
@@ -112,7 +112,7 @@ direnv exec . cargo clippy --locked --all-targets -- -D warnings
 
 ### Irminsul との結合試験
 
-隣に Irminsul v0.4.0 のソースがある場合は、Paimon のリポジトリ直下から fish で次を実行します。通常の `cargo test` ではこの4件を除外しています。
+隣に **Irminsul v0.4.0（スキーマ 5・[Irminsul PR #10](https://github.com/liebe-magi/irminsul/pull/10) 以降）** のソースがある場合は、Paimon のリポジトリ直下から fish で次を実行します。通常の `cargo test` ではこの4件を除外しています（旧スキーマの Irminsul では `temporal_kind`・`topic-rename`・`forget` を用いる試験が通らないため、スキーマ 5 以降のバイナリを前提とします）。
 
 ```fish
 direnv exec . cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test"

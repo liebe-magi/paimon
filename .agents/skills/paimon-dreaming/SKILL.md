@@ -10,7 +10,7 @@ Paimon の Dreaming は、選択したプロファイル自身の記憶索引・
 ## 1. 開始前の確認と排他
 
 1. 対象プロファイルを `paimon --dir "$profile" check` で検査する。出力済みの共通 `AGENTS.md` がある場合は `paimon --dir "$profile" build --output "$agents_out" --check` で陳腐化がないかも確認する。
-2. `paimon --dir "$profile" dreaming lock` を実行し、返されたトークンを保持する。別の Dreaming が実行中なら上書きせず停止する。
+2. `paimon --dir "$profile" dreaming lock` を実行し、返されたトークンを保持する（既定 TTL 1800 秒、必要に応じて `--ttl` を指定）。このロックは同一端末内の Dreaming 同士の任意協力ロックであり、通常セッションの直接編集は防がない。別の有効な Dreaming が実行中なら上書きせず停止する。
 3. 棚卸しの対象を把握する：`MEMORY.md`、`memory/index/` 配下、`paimon --dir "$profile" working list`、`dreaming/reports/`、`dreaming/proposals/`。作業メモを読むときは `paimon --dir "$profile" working show "$name" --with-revision` で版を一緒に取得する。
 
 ## 2. 索引と参照先の棚卸し
@@ -37,9 +37,9 @@ Paimon の Dreaming は、選択したプロファイル自身の記憶索引・
 
 世界樹側で本人の承認に基づく物理削除（`irminsul forget`）が行われた直後の整理では、次を実行する。
 
-1. `paimon --dir "$profile" audit <トピック名> <記録ID> ... [--output "$agents_out"]` で、プロファイル一式（基本ファイル・詳細索引・作業メモ・内省報告／提案・生成物）に残存する参照先・関連記述を特定する。
-2. 該当する索引・作業メモ・内省記録から関連記述を除去する（作業メモは `--if-match` を使用。基本ファイルに変更があれば `paimon build --output` で再生成する）。
-3. 再度 `paimon audit` を実行し、残存が0件であることを確認する。
+1. `paimon --dir "$profile" audit <トピック名> <記録ID> ... [--output "$agents_out"]` で、プロファイル全体と生成物に残存する参照先・関連記述を特定する。**トピック改名済みの場合は、新スラッグに加えて旧スラッグや別名、関連語も併せて渡す。**
+2. 該当する索引・作業メモ・内省記録から関連記述を除去する（作業メモは `--if-match` を使用。基本ファイルに変更があれば `paimon build --output` で再生成する）。非 UTF-8 ファイルやリンク等の未点検項目が出た場合は、削除対象が含まれないか確認する。
+3. 再度 `paimon audit` を実行し、残存0件（かつ未点検の異常なし）であることを確認する。
 4. 完了報告では、プロファイルの私有 Git 履歴、クライアントの標準メモリ・会話履歴、世界樹側の既存バックアップ・原本までは自動削除されない旨を必ず明記する。
 
 ## 6. 報告とロック解除
