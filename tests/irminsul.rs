@@ -126,7 +126,7 @@ fn init_profile(root: &Path, name: &str, role: &str) {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0 の実行ファイルが必要（README.md 参照）"]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
 fn resume_after_sale_on_another_connection() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -242,7 +242,7 @@ fn resume_after_sale_on_another_connection() {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0 の実行ファイルが必要（README.md 参照）"]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
 fn correction_keeps_the_original_reference_for_history_only() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -297,4 +297,317 @@ fn correction_keeps_the_original_reference_for_history_only() {
     assert_eq!(history["records"][0]["fact"]["text"], "白色");
     assert_eq!(history["records"][0]["revisions"][0]["kind"], "correct");
     assert_eq!(history["records"][1]["id"], correction["new"]["id"]);
+}
+
+#[test]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
+fn concurrent_access_occurrences_and_topic_rename_with_dreaming() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tree = root.join("tree");
+    init_tree(&tree);
+    init_profile(root, "guide", "旅行担当");
+    let guide = root.join("guide");
+
+    // 1. 複数の stdio プロセスから同時に記録しても WAL + busy_timeout で失敗しない。
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = [
+            (
+                "9f9982c0-1f8e-456d-a086-c55a0e9a4801",
+                "trip-log-1",
+                "並列記録1",
+            ),
+            (
+                "9f9982c0-1f8e-456d-a086-c55a0e9a4802",
+                "trip-log-2",
+                "並列記録2",
+            ),
+            (
+                "9f9982c0-1f8e-456d-a086-c55a0e9a4803",
+                "trip-log-3",
+                "並列記録3",
+            ),
+        ]
+        .into_iter()
+        .map(|(req_id, topic, text)| {
+            let tree = &tree;
+            scope.spawn(move || {
+                let mut client = Client::connect(tree);
+                client.call(
+                    "memory_record",
+                    json!({
+                        "request_id": req_id,
+                        "topic": topic,
+                        "valid_from": "2025-04-01T00:00:00Z",
+                        "fact": {"text": text, "source": {"kind": "statement", "reference": "並列試験"}}
+                    }),
+                )
+            })
+        })
+        .collect();
+        for worker in workers {
+            let saved = worker.join().unwrap();
+            assert_eq!(saved["status"], "current");
+        }
+    });
+
+    // 2. 継続状態と単発観測を同じトピックに記録し、通常照会・時点照会の両方で区別できる。
+    let mut client = Client::connect(&tree);
+    let state_rec = client.call(
+        "memory_record",
+        json!({
+            "request_id": "2c8d17f0-5a57-46c2-a4f1-1c0ef7360101",
+            "topic": "camera-a",
+            "valid_from": "2025-04-12T14:00:00+09:00",
+            "fact": {"text": "カメラAを所有中", "source": {"kind": "statement", "reference": "架空の所有申告"}}
+        }),
+    );
+    assert_eq!(state_rec["status"], "current");
+    assert_eq!(state_rec["temporal_kind"], "interval");
+
+    let obs_rec = client.call(
+        "memory_record",
+        json!({
+            "request_id": "2c8d17f0-5a57-46c2-a4f1-1c0ef7360102",
+            "topic": "camera-a",
+            "fact": {
+                "text": "カメラAを北棟の棚で確認",
+                "occurred_at": "2025-05-03T12:00:00+09:00",
+                "source": {"kind": "observation", "reference": "架空の目視記録"}
+            }
+        }),
+    );
+    assert_eq!(obs_rec["status"], "occurred");
+    assert_eq!(obs_rec["temporal_kind"], "occurrence");
+
+    let usual = client.call("memory_get", json!({"key": "camera-a"}));
+    let recs = usual["records"].as_array().unwrap();
+    assert_eq!(recs.len(), 2);
+    let found_state = recs.iter().find(|r| r["id"] == state_rec["id"]).unwrap();
+    let found_obs = recs.iter().find(|r| r["id"] == obs_rec["id"]).unwrap();
+    assert_eq!(found_state["status"], "current");
+    assert_eq!(found_state["temporal_kind"], "interval");
+    assert_eq!(found_obs["status"], "occurred");
+    assert_eq!(found_obs["temporal_kind"], "occurrence");
+
+    let exact_at = client.call(
+        "memory_get",
+        json!({"key": "camera-a", "at": "2025-05-03T12:00:00+09:00"}),
+    );
+    assert_eq!(exact_at["records"].as_array().unwrap().len(), 2);
+    let after_at = client.call(
+        "memory_get",
+        json!({"key": "camera-a", "at": "2025-05-03T12:00:01+09:00"}),
+    );
+    assert_eq!(after_at["records"].as_array().unwrap().len(), 1);
+    assert_eq!(after_at["records"][0]["id"], state_rec["id"]);
+
+    // 3. トピック改名後も旧スラッグの索引から照会でき、Dreaming で索引更新・作業メモ整理・未承認提案分離ができる。
+    with_input(
+        irminsul().arg("--dir").arg(&tree).arg("wiki-publish"),
+        &json!({
+            "topic": "camera-a",
+            "markdown": "# カメラA\n所有中。5月3日正午に北棟で確認。",
+            "sources": [
+                {"id": state_rec["id"], "version": 1},
+                {"id": obs_rec["id"], "version": 1}
+            ]
+        })
+        .to_string(),
+    );
+    fs::write(guide.join("MEMORY.md"), "機材は camera-a を確認する。\n").unwrap();
+    let trip_rev = with_input(
+        Command::new(env!("CARGO_BIN_EXE_paimon"))
+            .current_dir(&guide)
+            .args(["working", "save", "trip"]),
+        "# 旅行の準備\n- 済　camera-a の確認完了\n",
+    );
+    let trip_rev = trip_rev.trim().to_owned();
+
+    let renamed = irminsul()
+        .arg("--dir")
+        .arg(&tree)
+        .args(["topic-rename", "camera-a", "mirrorless-a"])
+        .output()
+        .unwrap();
+    assert!(renamed.status.success(), "{renamed:?}");
+
+    // 旧スラッグ（別名維持）で再開・照会すると新トピックの記録と移動済み Wiki を取得できる。
+    let via_old = client.call("memory_get", json!({"key": "camera-a"}));
+    assert_eq!(via_old["records"][0]["topic"], "mirrorless-a");
+    assert_eq!(via_old["wiki"][0]["topic"], "mirrorless-a");
+    assert_eq!(via_old["wiki"][0]["state"], "current");
+
+    // Paimon 側の Dreaming で排他ロック・索引更新・完了メモ削除・未承認提案の作成を行う。
+    let lock_token = success(&guide, &["dreaming", "lock"]);
+    let lock_token = lock_token.trim().to_owned();
+    failure(&guide, &["dreaming", "lock"]);
+
+    fs::write(
+        guide.join("MEMORY.md"),
+        "機材は mirrorless-a を確認する。\n",
+    )
+    .unwrap();
+    success(
+        &guide,
+        &["working", "remove", "trip", "--if-match", &trip_rev],
+    );
+    fs::write(
+        guide.join("dreaming/proposals/soul.md"),
+        "未承認の人格変更提案",
+    )
+    .unwrap();
+    fs::write(
+        guide.join("dreaming/reports/2026-12-20.md"),
+        "camera-a を mirrorless-a に更新し、完了した trip を削除した。\n",
+    )
+    .unwrap();
+    success(&guide, &["dreaming", "unlock", &lock_token]);
+
+    let resumed = success(&guide, &["context"]);
+    assert!(resumed.contains("mirrorless-a"));
+    assert!(!resumed.contains("未承認の人格変更提案"));
+    assert_eq!(success(&guide, &["working", "list"]), "");
+}
+
+#[test]
+#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
+fn forget_and_profile_audit_prevent_restoring_deleted_memories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tree = root.join("tree");
+    init_tree(&tree);
+    init_profile(root, "guide", "旅行担当");
+    let guide = root.join("guide");
+
+    let mut client = Client::connect(&tree);
+    let saved = client.call(
+        "memory_record",
+        json!({
+            "request_id": "4e69a120-25a1-4b23-8d91-7aa480000101",
+            "topic": "secret-item",
+            "valid_from": "2025-04-01T00:00:00Z",
+            "fact": {"text": "合言葉は夜明けの星", "source": {"kind": "statement", "reference": "架空の秘密申告"}}
+        }),
+    );
+    let mem_id = saved["id"].as_str().unwrap().to_owned();
+    with_input(
+        irminsul().arg("--dir").arg(&tree).arg("wiki-publish"),
+        &json!({
+            "topic": "secret-item",
+            "markdown": "# 秘密項目\n合言葉は夜明けの星",
+            "sources": [{"id": mem_id, "version": 1}]
+        })
+        .to_string(),
+    );
+
+    fs::write(
+        guide.join("MEMORY.md"),
+        format!("秘密の確認は secret-item（{mem_id}）を見る。\n"),
+    )
+    .unwrap();
+    fs::write(
+        guide.join("memory/index/secret.md"),
+        "詳細参照: secret-item\n",
+    )
+    .unwrap();
+    let rev = with_input(
+        Command::new(env!("CARGO_BIN_EXE_paimon"))
+            .current_dir(&guide)
+            .args(["working", "save", "trip"]),
+        "# 確認メモ\n- 未決　secret-item（夜明けの星）をどうするか\n",
+    );
+    let rev = rev.trim().to_owned();
+    success(root, &["--dir", "guide", "build", "--output", "AGENTS.md"]);
+
+    // 世界樹側で物理削除（明示的な忘却）を実行する。
+    let forgot = irminsul()
+        .arg("--dir")
+        .arg(&tree)
+        .args([
+            "forget",
+            &mem_id,
+            "--chain",
+            "--reason",
+            "本人の明示的な忘却依頼",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert!(forgot.status.success(), "{forgot:?}");
+    let forgot_json: Value = serde_json::from_slice(&forgot.stdout).unwrap();
+    assert_eq!(forgot_json["forgotten_ids"], json!([mem_id]));
+
+    // 世界樹の通常照会・履歴照会とも空になり、同内容の再登録は forgotten_claim で拒否される。
+    for query in [
+        json!({"key": "secret-item"}),
+        json!({"key": "secret-item", "history": true}),
+        json!({"key": mem_id, "history": true}),
+    ] {
+        let got = client.call("memory_get", query);
+        assert_eq!(got["records"], json!([]));
+    }
+    let searched = client.call(
+        "memory_search",
+        json!({"query": "夜明けの星", "history": true}),
+    );
+    assert_eq!(searched["records"], json!([]));
+
+    let reimport = client.request(
+        "tools/call",
+        json!({
+            "name": "memory_record",
+            "arguments": {
+                "request_id": "4e69a120-25a1-4b23-8d91-7aa480000102",
+                "topic": "secret-item",
+                "valid_from": "2025-04-01T00:00:00Z",
+                "fact": {"text": "合言葉は夜明けの星", "source": {"kind": "statement", "reference": "再取込試験"}}
+            }
+        }),
+    );
+    assert_eq!(reimport["isError"], true);
+    assert_eq!(reimport["structuredContent"]["error"], "forgotten_claim");
+
+    // プロファイル側の残存点検で索引・詳細索引・作業メモに残った参照を検出し、本文は漏らさない。
+    let audit_err = failure(
+        root,
+        &[
+            "--dir",
+            "guide",
+            "audit",
+            "secret-item",
+            &mem_id,
+            "--output",
+            "AGENTS.md",
+        ],
+    );
+    assert!(audit_err.contains("MEMORY.md:1"));
+    assert!(audit_err.contains("memory/index/secret.md:1"));
+    assert!(audit_err.contains("memory/working/trip.md:2"));
+    assert!(!audit_err.contains("夜明けの星"));
+    assert!(!audit_err.contains("secret-item"));
+    assert!(!audit_err.contains(&mem_id));
+
+    // 残存を整理すれば audit・check とも通り、再開時の文脈にも削除済み情報は出ない。
+    fs::write(guide.join("MEMORY.md"), "特記事項なし\n").unwrap();
+    fs::remove_file(guide.join("memory/index/secret.md")).unwrap();
+    success(&guide, &["working", "remove", "trip", "--if-match", &rev]);
+    success(
+        root,
+        &[
+            "--dir",
+            "guide",
+            "audit",
+            "secret-item",
+            &mem_id,
+            "--output",
+            "AGENTS.md",
+        ],
+    );
+    success(root, &["--dir", "guide", "check", "--output", "AGENTS.md"]);
+
+    let resumed = success(&guide, &["context"]);
+    assert!(!resumed.contains("secret-item"));
+    assert!(!resumed.contains(&mem_id));
+    assert!(!resumed.contains("夜明けの星"));
 }

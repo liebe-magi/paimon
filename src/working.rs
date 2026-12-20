@@ -32,6 +32,12 @@ pub enum Error {
 #[derive(Clone)]
 pub struct Name(String);
 
+impl Name {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl FromStr for Name {
     type Err = &'static str;
 
@@ -156,5 +162,17 @@ impl Working {
             let _ = unlinkat(&self.dir, &temp, AtFlags::empty());
         }
         result
+    }
+
+    pub fn remove(self, name: &Name, expected: &str) -> Result<(), Error> {
+        let filename = format!("{}.md", name.0);
+        // 削除直前に通常セッションが更新していないか、親ディレクトリをロックして版を照合する。
+        self.dir.lock()?;
+        let current = self.show(name)?;
+        if revision(&current.body) != expected {
+            return Err(Error::Conflict(filename));
+        }
+        unlinkat(&self.dir, &filename, AtFlags::empty()).map_err(io::Error::from)?;
+        Ok(())
     }
 }

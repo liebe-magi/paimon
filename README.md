@@ -4,7 +4,13 @@
 
 P.A.I.M.O.N（Paimon）は、使うモデルやクライアントが変わっても、同じエージェントとして作業を続けるための基盤です。人格や行動方針、進行中の作業、必要なときにどこを調べるかを、利用者が選んだディレクトリで管理します。
 
-**v0.1.0 開発版** は、プロファイルの初期化、構成の検査、共通の `AGENTS.md` と開始時の文脈の生成、作業記憶の引き継ぎに対応しています。Rust 製のローカル CLI と汎用テンプレートで試せます。Codex・Antigravity 向けの[共通 Skill](.agents/skills/paimon/SKILL.md) も同梱しています。
+**v0.1.0 開発版** は、プロファイルの初期化、構成と生成物の検査、共通の `AGENTS.md` と開始時の文脈の生成、作業記憶の引き継ぎ、内省（Dreaming）の補助、忘却時の残存点検に対応しています。Rust 製のローカル CLI と汎用テンプレートで試せます。Codex・Antigravity 向けの[共通 Skill](.agents/skills/paimon/SKILL.md) と [Dreaming 用 Skill](.agents/skills/paimon-dreaming/SKILL.md) も同梱しています。
+
+> **標準メモリとの共存・分離の前提**
+>
+> Paimon でプロファイルを切り替えても、クライアント製品（Codex・Antigravity・T3 Code 等）が独自に持つ標準メモリや会話履歴の分離はクライアント側の設定に依存し、Paimon CLI から強制・自動変更できません。別プロファイルや旧セッションの記憶分離が必須な用途では、**新規会話**を使うことに加え、**クライアント側の標準メモリを無効化することを既定の推奨**とします（有効のままの併用はクライアント側の入力組み立てによる漏洩リスクが残る例外扱いです）。
+>
+> もし標準メモリから古い手掛かりが想起されても、**本人の事実・所有状況・判断理由の根拠は世界樹（Irminsul）の現行記録と出典**、**人格・行動原則・承認条件の根拠は選択したプロファイル**を優先します。クライアント別の確認手順は[導入・分離チェックリスト](docs/runtime.md#クライアント別の導入・分離チェックリスト)を参照してください。
 
 ## 架空のプロファイルで試す
 
@@ -25,12 +31,17 @@ target/debug/paimon --dir "$agent" context
 | コマンド | 動作 |
 |---|---|
 | `paimon init <path>` | 既存の親の下に新規作成するか、空のディレクトリを初期化する。既存の項目があれば書き込まずに停止する |
-| `paimon [--dir <path>] check` | TOML、基本の Markdown 5ファイル、必須ディレクトリを検査する |
-| `paimon [--dir <path>] build [--output <file>]` | 共通の起動指示を生成する。出力先を省略すると標準出力で確認できる |
+| `paimon [--dir <path>] check [--output <file>]` | TOML、基本の Markdown 5ファイル、必須ディレクトリを検査する。`--output` 指定時は生成済み `AGENTS.md` の鮮度も検査する |
+| `paimon [--dir <path>] build [--output <file>] [--check]` | 共通の起動指示を生成する。`--check` を付けると書き換えずに再生成が必要かを検査する |
 | `paimon [--dir <path>] context [--working <name>]` | 基本の文脈に、指定した作業のメモだけを添える。世界樹には接続しない |
 | `paimon [--dir <path>] working list` | 作業名を一行ずつ表示する |
 | `paimon [--dir <path>] working show <name> [--with-revision]` | Markdown 本文を表示する。オプションで先頭に版を一行追加する |
 | `paimon [--dir <path>] working save <name> [--if-match <revision>]` | 標準入力からメモを新規作成する。更新時は読んだ版を指定する |
+| `paimon [--dir <path>] working remove <name> --if-match <revision>` | 確認した版と一致する場合だけ完了した作業メモを削除する |
+| `paimon [--dir <path>] dreaming lock [--ttl <secs>]` / `renew <token> [--ttl <secs>]` / `unlock <token \| --force>` | エージェント側の Dreaming の任意協力ロック（60〜604800 秒、既定 1800 秒）を取得・延長・解除する |
+| `paimon [--dir <path>] audit <term>... [--output <file>]` | 世界樹での忘却（物理削除）後に、プロファイル全体と生成物の残存箇所を NFKC＋小文字化で点検する（本文・検索語は出力しない） |
+| `paimon skill show [paimon \| dreaming] [--with-revision]` | バイナリ同梱の公式 Skill を表示する。`--with-revision` で先頭に SHA-256 を添える |
+| `paimon skill check <file> [paimon \| dreaming]` | ローカル配置した Skill ファイルがバイナリ同梱版と一致するか検証する |
 
 `--dir` を省略するとカレントディレクトリだけを対象にします。設定例と検査範囲は[実行方式](docs/runtime.md)を参照してください。
 
@@ -46,7 +57,7 @@ target/debug/paimon --dir "$agent" build --output "$work/AGENTS.md"
 生成物には人格・行動原則と、毎回の最初の応答前に最新の `MEMORY.md` を読む指示が入ります。`USER.md` と `MEMORY.md` は絶対パスで参照し、本文や作業メモは含めません。索引を更新しても再生成は不要です。読み込みの実行はクライアントに依存し、[進捗報告が先に出る場合](docs/runtime.md#共通指示から最新の記憶索引を読む試験)があります。
 
 - **導入**　生成物には私的な内容が含まれます。長く使う場合は私有のディレクトリに保存し、既存設定と差分を確認してから、Codex と Antigravity のグローバル指示先から同じ生成物を参照します。CLI はクライアント設定やリンクを変更しません。
-- **更新**　プロファイル側の `IDENTITY.md`、`SOUL.md`、`AGENTS.md` や接続名を変更したら、同じ `build --output` を再実行します。出力先が手書きのファイル、編集済みの生成物、別プロファイルの生成物、リンクの場合は上書きしません。プロファイル移動後は新しい出力先を指定してください。
+- **更新と陳腐化検査**　プロファイル側の `IDENTITY.md`、`SOUL.md`、`AGENTS.md` や接続名を変更したら、同じ `build --output` を再実行します。`USER.md` と `MEMORY.md` はパス参照のため再生成不要です。出力先が最新かは `paimon --dir "$agent" build --output "$work/AGENTS.md" --check` または `paimon --dir "$agent" check --output "$work/AGENTS.md"` で確認できます。出力先が手書きのファイル、編集済みの生成物、別プロファイルの生成物、リンクの場合は上書き・一致扱いしません。プロファイル移動後は新しい出力先を指定してください。
 
 ## 作業を引き継ぐ
 
@@ -85,7 +96,7 @@ printf '$paimon %s\n/paimon %s\n' "$request" "$request"
 
 - [Codex](https://developers.openai.com/codex/skills/) では `$paimon`、[Antigravity](https://antigravity.google/docs/skills/) では `/paimon` で呼び出します。利用中の画面で選択できない場合は、Skill の検出状況と作業ディレクトリを確認してください。
 - 続いて「雨具はレインコートに決めた。撮影機材は保留のまま、次の会話のために trip に保存して」と依頼し、別の会話で同じ作業を再開します。新しい会話にも同じプロファイルへのアクセスと CLI の実行権限が必要です。
-- 別のプロジェクトで使う場合は、汎用の [SKILL.md](.agents/skills/paimon/SKILL.md) をそのプロジェクトの `.agents/skills/paimon/` に配置します。既存の Skill があれば先に差分を確認します。プロファイル本体はコピーせず、実行ファイルは PATH に置くか依頼文で指定します。
+- 別のプロジェクトで使う場合は、汎用の [SKILL.md](.agents/skills/paimon/SKILL.md)（および内省用の [paimon-dreaming](.agents/skills/paimon-dreaming/SKILL.md)）をそのプロジェクトの `.agents/skills/` に配置します。既存の Skill があれば先に差分を確認します。CLI 更新後は `paimon skill check <配置先>/SKILL.md`（Dreaming 用は末尾に `dreaming` を指定）でバイナリ同梱版との版ずれを検出でき、`paimon skill show` で同梱版を確認できます。プロファイル本体はコピーせず、実行ファイルは PATH に置くか依頼文で指定します。
 
 製品の標準メモリがなくても、選んだ作業を再開できます。標準メモリの内容は手掛かりにとどめ、[情報ごとの根拠](docs/DESIGN.md#クライアントの標準メモリとの共存)で確かめます。世界樹の照会には、別途クライアント側の MCP 接続とプロファイルの接続名が必要です。終了時に会話や作業メモを自動保存することはありません。
 
@@ -101,14 +112,14 @@ direnv exec . cargo clippy --locked --all-targets -- -D warnings
 
 ### Irminsul との結合試験
 
-隣に Irminsul v0.4.0 のソースがある場合は、Paimon のリポジトリ直下から fish で次を実行します。通常の `cargo test` ではこの2件を除外しています。
+隣に **Irminsul v0.4.0（スキーマ 5・[Irminsul PR #10](https://github.com/liebe-magi/irminsul/pull/10) 以降）** のソースがある場合は、Paimon のリポジトリ直下から fish で次を実行します。通常の `cargo test` ではこの4件を除外しています（旧スキーマの Irminsul では `temporal_kind`・`topic-rename`・`forget` を用いる試験が通らないため、スキーマ 5 以降のバイナリを前提とします）。
 
 ```fish
 direnv exec . cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test"
 and env IRMINSUL_BIN="$PWD/target/irminsul-test/debug/irminsul" direnv exec . cargo test --locked --test irminsul -- --ignored
 ```
 
-ビルド済みの場合は `IRMINSUL_BIN` に実行ファイルの絶対パスを指定して2行目の `env` から実行できます。[結合試験](tests/irminsul.rs)は毎回専用の世界樹を初期化し、複数の stdio 接続でカメラの売却と色の訂正を検証します。個人の DB、クライアントのログイン、外部モデルは不要です。製品ごとの確認範囲は[結合試験の結果](docs/runtime.md#結合試験の結果)に記載しています。
+ビルド済みの場合は `IRMINSUL_BIN` に実行ファイルの絶対パスを指定して2行目の `env` から実行できます。[結合試験](tests/irminsul.rs)は毎回専用の世界樹を初期化し、複数の stdio 接続での並行記録、売却・色の訂正、単発観測と継続状態の区別、トピック改名と Dreaming、物理削除（`forget`）と残存点検を検証します。個人の DB、クライアントのログイン、外部モデルは不要です。製品ごとの確認範囲は[結合試験の結果](docs/runtime.md#結合試験の結果)に記載しています。
 
 ## 引き継ぐもの
 

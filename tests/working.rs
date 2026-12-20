@@ -216,3 +216,25 @@ fn working_requires_a_profile_and_refuses_linked_directories() {
     }
     assert_eq!(success(&root.join("other"), &["working", "list"]), "trip\n");
 }
+
+#[test]
+fn remove_requires_matching_revision_and_protects_concurrent_updates() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    success(root, &["init", "."]);
+    let first = saved(save(root, "trip", b"initial", None));
+    let second = saved(save(root, "trip", b"updated", Some(&first)));
+
+    // 古い版では削除を拒否し、更新済みの作業メモを保護する。
+    assert!(
+        failure(root, &["working", "remove", "trip", "--if-match", &first]).contains("読み直し")
+    );
+    assert_eq!(success(root, &["working", "show", "trip"]), "updated");
+
+    // 最新の版が一致すれば削除できる。
+    assert!(
+        success(root, &["working", "remove", "trip", "--if-match", &second]).contains("trip.md")
+    );
+    assert_eq!(success(root, &["working", "list"]), "");
+    failure(root, &["working", "remove", "trip", "--if-match", &second]);
+}

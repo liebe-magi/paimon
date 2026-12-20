@@ -165,3 +165,137 @@ fn invalid_inputs_leave_the_last_build_intact() {
         failure(root, &["--dir", name, "build"]);
     }
 }
+
+#[test]
+fn build_and_check_detect_stale_or_invalid_outputs() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    success(root, &["init", "guide"]);
+    success(root, &["init", "other"]);
+    let guide = root.join("guide");
+    let out = root.join("AGENTS.md");
+
+    // 未生成の段階では検査に失敗する。
+    assert!(
+        failure(
+            root,
+            &[
+                "--dir",
+                "guide",
+                "build",
+                "--output",
+                "AGENTS.md",
+                "--check"
+            ]
+        )
+        .contains("見つかりません")
+    );
+    assert!(
+        failure(root, &["--dir", "guide", "check", "--output", "AGENTS.md"])
+            .contains("見つかりません")
+    );
+
+    success(root, &["--dir", "guide", "build", "--output", "AGENTS.md"]);
+    success(
+        root,
+        &[
+            "--dir",
+            "guide",
+            "build",
+            "--output",
+            "AGENTS.md",
+            "--check",
+        ],
+    );
+    success(root, &["--dir", "guide", "check", "--output", "AGENTS.md"]);
+
+    // USER.md と MEMORY.md はパス参照のため、変更しても再生成不要で最新のまま。
+    fs::write(guide.join("USER.md"), "更新後の呼び名").unwrap();
+    fs::write(guide.join("MEMORY.md"), "更新後の索引").unwrap();
+    success(
+        root,
+        &[
+            "--dir",
+            "guide",
+            "build",
+            "--output",
+            "AGENTS.md",
+            "--check",
+        ],
+    );
+    success(root, &["--dir", "guide", "check", "--output", "AGENTS.md"]);
+
+    // 埋め込み対象（IDENTITY / SOUL / AGENTS / paimon.toml）のいずれかが変わると陳腐化を検出する。
+    for (file, body) in [
+        ("IDENTITY.md", "更新後の案内役"),
+        ("SOUL.md", "更新後の価値観"),
+        ("AGENTS.md", "更新後の行動原則"),
+        (
+            "paimon.toml",
+            "schema_version = 1\n[irminsul]\nconnection = 'updated-tree'\n",
+        ),
+    ] {
+        fs::write(guide.join(file), body).unwrap();
+        assert!(
+            failure(
+                root,
+                &[
+                    "--dir",
+                    "guide",
+                    "build",
+                    "--output",
+                    "AGENTS.md",
+                    "--check"
+                ]
+            )
+            .contains("古くなっています")
+        );
+        assert!(
+            failure(root, &["--dir", "guide", "check", "--output", "AGENTS.md"])
+                .contains("古くなっています")
+        );
+        success(root, &["--dir", "guide", "build", "--output", "AGENTS.md"]);
+        success(
+            root,
+            &[
+                "--dir",
+                "guide",
+                "build",
+                "--output",
+                "AGENTS.md",
+                "--check",
+            ],
+        );
+    }
+
+    // 別プロファイル・手動編集・リンクは一致扱いしない。
+    failure(
+        root,
+        &[
+            "--dir",
+            "other",
+            "build",
+            "--output",
+            "AGENTS.md",
+            "--check",
+        ],
+    );
+    symlink(&out, root.join("link.md")).unwrap();
+    failure(
+        root,
+        &["--dir", "guide", "build", "--output", "link.md", "--check"],
+    );
+    let edited = fs::read_to_string(&out).unwrap() + "\n手動追記";
+    fs::write(&out, edited).unwrap();
+    failure(
+        root,
+        &[
+            "--dir",
+            "guide",
+            "build",
+            "--output",
+            "AGENTS.md",
+            "--check",
+        ],
+    );
+}
