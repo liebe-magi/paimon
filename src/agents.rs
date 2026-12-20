@@ -7,7 +7,7 @@ use std::{
     fs::File,
     io::{self, Write},
     os::unix::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
@@ -47,7 +47,7 @@ pub fn render(profile: &Profile, root: &Path) -> io::Result<String> {
     Ok(format!("{}\n{body}", header(root, &body)))
 }
 
-pub fn save(root: &Path, path: &Path, text: &str) -> io::Result<()> {
+fn resolve_output(root: &Path, path: &Path) -> io::Result<(PathBuf, PathBuf)> {
     // file_name() は末尾の / や /. を取り除くので、ディレクトリ指定のまま書き込まない。
     let raw = path.as_os_str().as_encoded_bytes();
     let name = path
@@ -68,15 +68,16 @@ pub fn save(root: &Path, path: &Path, text: &str) -> io::Result<()> {
         ));
     }
     let target = parent.join(name);
-    // 置換でファイルが入れ替わっても、既存の生成物の照合から公開までを直列化する。
-    let dir = File::open(&parent)?;
-    dir.lock()?;
-    let replace = match profile::open_document(&target) {
+    Ok((parent, target))
+}
+
+fn read_generated(root: &Path, target: &Path) -> io::Result<Option<String>> {
+    match profile::open_document(target) {
         Ok(file) => {
             let meta = file.metadata()?;
             if !meta.is_file() || meta.nlink() != 1 {
                 return Err(io::Error::other(
-                    "リンクのない通常ファイルだけを更新できます",
+                    "リンクのない通常ファイルだけを対象にできます",
                 ));
             }
             let previous = io::read_to_string(file)?;
@@ -85,14 +86,38 @@ pub fn save(root: &Path, path: &Path, text: &str) -> io::Result<()> {
                 .is_none_or(|(line, body)| line != header(root, body))
             {
                 return Err(io::Error::other(
-                    "同じプロファイルの未編集の生成物ではないため、上書きできません",
+                    "同じプロファイルの未編集の生成物ではありません",
                 ));
             }
-            true
+            Ok(Some(previous))
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-        Err(e) => return Err(e),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn check(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
+    let (_, target) = resolve_output(root, path)?;
+    let Some(previous) = read_generated(root, &target)? else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "出力ファイルが見つかりません。`paimon build --output` で生成してください",
+        ));
     };
+    if previous != expected {
+        return Err(io::Error::other(
+            "生成物が古くなっています。`paimon build --output` で再生成してください",
+        ));
+    }
+    Ok(())
+}
+
+pub fn save(root: &Path, path: &Path, text: &str) -> io::Result<()> {
+    let (parent, target) = resolve_output(root, path)?;
+    // 置換でファイルが入れ替わっても、既存の生成物の照合から公開までを直列化する。
+    let dir = File::open(&parent)?;
+    dir.lock()?;
+    let replace = read_generated(root, &target)?.is_some();
     let mut tmp = NamedTempFile::new_in(&parent)?;
     tmp.write_all(text.as_bytes())?;
     tmp.as_file().sync_all()?;
