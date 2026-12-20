@@ -1,0 +1,105 @@
+use crate::{
+    context,
+    profile::{self, Profile},
+};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::{self, Write},
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+use tempfile::NamedTempFile;
+
+// 別のプロファイルの生成物や、生成後に人が編集した指示を置き換えない。
+fn header(root: &Path, body: &str) -> String {
+    let digest = Sha256::new()
+        .chain_update(root.as_os_str().as_encoded_bytes())
+        .chain_update([0])
+        .chain_update(body)
+        .finalize();
+    format!("<!-- paimon build {digest:x} -->")
+}
+
+pub fn render(profile: &Profile, root: &Path) -> io::Result<String> {
+    let path = root
+        .to_str()
+        .filter(|s| !s.contains(|c: char| c.is_control() || c == '`'))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "プロファイルのパスには制御文字・バッククォートを含まない UTF-8 が必要です",
+            )
+        })?;
+    let mut body = context::preamble(profile, "共通の起動指示");
+    body.push('\n');
+    body.push_str(&format!(include_str!("../assets/session.md"), root = path));
+    if profile.config.irminsul.is_some() {
+        body.push_str("- 世界樹の照会は `irminsul` Skill に従い、既知の話題は `memory_get`、未知の話題は `memory_search` を使う。接続できない場合と該当記録がない場合を区別する。\n");
+    } else {
+        body.push_str("- 世界樹の接続は未指定。別の接続を選ばず、世界樹での確認が必要な事実は未確認と伝える。\n");
+    }
+    for (name, text) in &profile.documents {
+        if matches!(*name, "IDENTITY.md" | "SOUL.md" | "AGENTS.md") {
+            context::document(&mut body, name, text);
+        }
+    }
+    Ok(format!("{}\n{body}", header(root, &body)))
+}
+
+pub fn save(root: &Path, path: &Path, text: &str) -> io::Result<()> {
+    // file_name() は末尾の / や /. を取り除くので、ディレクトリ指定のまま書き込まない。
+    let raw = path.as_os_str().as_encoded_bytes();
+    let name = path
+        .file_name()
+        .filter(|_| !raw.ends_with(b"/") && !raw.ends_with(b"/."))
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "出力先のファイル名が必要です")
+        })?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()?;
+    if parent.starts_with(root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "出力先はプロファイルの外に指定してください",
+        ));
+    }
+    let target = parent.join(name);
+    // 置換でファイルが入れ替わっても、既存の生成物の照合から公開までを直列化する。
+    let dir = File::open(&parent)?;
+    dir.lock()?;
+    let replace = match profile::open_document(&target) {
+        Ok(file) => {
+            let meta = file.metadata()?;
+            if !meta.is_file() || meta.nlink() != 1 {
+                return Err(io::Error::other(
+                    "リンクのない通常ファイルだけを更新できます",
+                ));
+            }
+            let previous = io::read_to_string(file)?;
+            if previous
+                .split_once('\n')
+                .is_none_or(|(line, body)| line != header(root, body))
+            {
+                return Err(io::Error::other(
+                    "同じプロファイルの未編集の生成物ではないため、上書きできません",
+                ));
+            }
+            true
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    let mut tmp = NamedTempFile::new_in(&parent)?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    if replace {
+        tmp.persist(target)?;
+    } else {
+        tmp.persist_noclobber(target)?;
+    }
+    Ok(())
+}

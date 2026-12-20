@@ -1,0 +1,5 @@
+schema_version = 1
+
+# 世界樹を利用する場合は、クライアント側の MCP 接続名だけを指定する。
+# [irminsul]
+# connection = "irminsul"
