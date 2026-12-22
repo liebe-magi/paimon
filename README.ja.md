@@ -68,7 +68,7 @@ Paimon は、姉妹プロジェクトの [**Irminsul（世界樹）**](https://g
 | `AGENTS.md` | 作業手順・確認が必要な操作・記録の扱い | 本人 |
 | `USER.md` | 本人の呼び方・関係の前提 | 本人 |
 | `MEMORY.md` | 毎回のセッション開始時に読む短い記憶索引（参照条件と行き先） | エージェントが自律更新 |
-| `memory/index/` | 話題ごとの詳しい参照条件 | エージェント |
+| `memory/index/` | 必要なときに対象・手順・根拠へ戻るための詳しい参照条件 | エージェント |
 | `memory/working/` | 進行中の作業ごとの到達点・未決事項・次の一手 | エージェント |
 | `dreaming/reports/`・`proposals/` | 内省結果の記録と、本人へ相談する変更案 | Dreaming 担当 |
 | `skills/` | このプロファイル固有の Skill | 本人 |
@@ -113,7 +113,7 @@ target/debug/paimon --dir "$agent" context
 | `paimon [--dir <path>] working save <name> [--if-match <rev>]` | 標準入力から作業メモを新規作成・更新する（更新時は読んだ版が必須） |
 | `paimon [--dir <path>] working remove <name> --if-match <rev>` | 版が一致する場合のみ完了済み作業メモを削除する |
 | `paimon [--dir <path>] dreaming lock [--ttl <s>]` / `renew <token>` / `unlock <token \| --force>` | エージェント側の Dreaming 用任意協力ロック（60〜604800 秒、既定 1800 秒）を取得・延長・解放する |
-| `paimon [--dir <path>] audit <term>... [--output <file>]` | 世界樹での忘却（物理削除）後に、プロファイル全体と生成物の残存箇所を NFKC＋小文字化で点検する（本文・検索語は出力しない） |
+| `paimon [--dir <path>] audit [--forget-preview] [<term>...] [--output <file>]` | 世界樹での忘却（物理削除）後に、プロファイル全体と生成物の残存箇所を NFKC＋小文字化で点検する（本文・検索語は出力しない） |
 | `paimon skill show [paimon \| dreaming] [--with-revision]` | バイナリ同梱の公式 Skill を表示する（`--with-revision` で先頭に SHA-256 を付与） |
 | `paimon skill check <file> [paimon \| dreaming]` | ローカル配置した Skill がバイナリ同梱版と一致するか検証する |
 
@@ -193,11 +193,13 @@ direnv exec . cargo fmt --check
 direnv exec . cargo clippy --locked --all-targets -- -D warnings
 ```
 
+プロファイルを移動した場合は `build --output <file> --previous-profile <移動前の絶対パス>` で既存の生成先を引き継げます。忘却前のプレビューを残存点検に使う手順は[実行方式](docs/runtime.md)を参照してください。
+
 ### Irminsul との結合試験
 
 GitHub Actions ではワークフローに固定した Irminsul のコミットを使い、結合試験を含む全件を実行します。
 
-隣に **Irminsul（Phase 5 の参照先解決に対応したスキーマ 9 以降）** のソースがある場合は、Paimon のリポジトリ直下から実行できます（通常の `cargo test` では旧スキーマとの互換性のため除外しています）。
+隣に **Irminsul（Phase 5 の参照先解決に対応したスキーマ 9 以降）** のソースがある場合は、Paimon のリポジトリ直下から実行できます（通常の `cargo test` では外部バイナリが不要なテストだけを実行します）。
 
 ```fish
 direnv exec . cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test"
