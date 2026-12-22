@@ -45,6 +45,14 @@ enum Command {
         /// 書き換えず、指定した出力先が現在のプロファイルから生成される内容と一致するか確認する
         #[arg(long, requires = "output")]
         check: bool,
+        /// 移動前の絶対パスで既存の未編集の生成物を照合する
+        #[arg(
+            long,
+            requires = "output",
+            conflicts_with = "check",
+            value_name = "DIR"
+        )]
+        previous_profile: Option<PathBuf>,
     },
     /// 開始時の文脈を Markdown で標準出力に書き出す
     Context {
@@ -61,8 +69,11 @@ enum Command {
     /// 世界樹の忘却（物理削除）後にプロファイルと生成物の残存記述を点検する
     Audit {
         /// 点検対象のトピック名・対象やページ等の UUID・関連語（1つ以上）
-        #[arg(required = true, value_name = "TERM")]
+        #[arg(required_unless_present = "forget_preview", value_name = "TERM")]
         terms: Vec<String>,
+        /// irminsul forget --dry-run --audit-terms の JSON を標準入力から読み込む
+        #[arg(long)]
+        forget_preview: bool,
         /// 出力済みの共通 AGENTS.md も合わせて点検する
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
@@ -201,7 +212,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 format!("プロファイルに問題はありません　{}\n", dir.display())
             }
         }
-        Command::Build { output, check } => {
+        Command::Build {
+            output,
+            check,
+            previous_profile,
+        } => {
             let profile = profile::load(dir)?;
             let root = dir.canonicalize()?;
             let text = agents::render(&profile, &root)?;
@@ -211,7 +226,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         .map_err(|e| format!("{}: {e}", path.display()))?;
                     format!("共通の指示は最新です　{}\n", path.display())
                 } else {
-                    agents::save(&root, &path, &text)
+                    agents::save(&root, &path, &text, previous_profile.as_deref())
                         .map_err(|e| format!("{}: {e}", path.display()))?;
                     format!("共通の指示を生成しました　{}\n", path.display())
                 }
@@ -256,10 +271,16 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Command::Audit { terms, output } => {
-            profile::check(dir)?;
+        Command::Audit {
+            mut terms,
+            output,
+            forget_preview,
+        } => {
+            if forget_preview {
+                terms.extend(audit::read_forget_preview(std::io::stdin().lock())?);
+            }
             audit::run(dir, &terms, output.as_deref())?;
-            "残存は見つかりませんでした\n".to_owned()
+            "指定された語は点検した本文と名前で見つかりませんでした\n".to_owned()
         }
         Command::Skill(command) => {
             if cli.dir.is_some() {

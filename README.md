@@ -55,7 +55,7 @@ For example, when planning a trip: **Paimon** hands off *"next step: decide came
 - **One directory = one profile**: Lives in any private directory you choose; no required parent path or Git repository.
 - **Shared `AGENTS.md` generation & staleness detection**: `paimon build` generates a unified instruction file for multiple clients while referencing `USER.md` and `MEMORY.md` by absolute path (so updating your memory index does not require rebuilding). Verify freshness with `--check`.
 - **Optimistically locked working memory (`working`)**: Persist compact progress summaries, open decisions, and next steps per task with revision checks instead of carrying full chat transcripts.
-- **Dreaming lock & post-forget audit (`audit`)**: Provides a cooperative TTL lock for agent reflection and an NFKC-normalized scanner (`audit`) to verify no deleted terms linger in profiles or generated files after `irminsul forget`.
+- **Dreaming lock & post-forget audit (`audit`)**: Provides a cooperative TTL lock for agent reflection and an NFKC-normalized scanner (`audit`) to check profile files and generated instructions for selected terms after `irminsul forget`.
 - **Bundled Skills with drift detection**: Ships both the [general Skill](.agents/skills/paimon/SKILL.md) and [Dreaming Skill](.agents/skills/paimon-dreaming/SKILL.md) inside the binary, verifiable via `paimon skill check`.
 
 ---
@@ -114,7 +114,7 @@ Omit `--dir` to operate on the current working directory.
 | `paimon [--dir <path>] working save <name> [--if-match <rev>]` | Create or update a working note from stdin (updates require the read revision) |
 | `paimon [--dir <path>] working remove <name> --if-match <rev>` | Delete a completed working note only if its revision matches |
 | `paimon [--dir <path>] dreaming lock [--ttl <s>]` / `renew <token>` / `unlock <token \| --force>` | Acquire, extend, or release the cooperative Dreaming lock (60–604800s, default 1800s) |
-| `paimon [--dir <path>] audit <term>... [--output <file>]` | Scan the profile and optional generated file (NFKC + lowercase) for lingering terms after `irminsul forget` without echoing content or search terms |
+| `paimon [--dir <path>] audit [--forget-preview] [<term>...] [--output <file>]` | Scan the profile and optional generated file (NFKC + lowercase) for lingering terms after `irminsul forget` without echoing content or search terms |
 | `paimon skill show [paimon \| dreaming] [--with-revision]` | Print the bundled Skill (optionally prefixed with SHA-256) |
 | `paimon skill check <file> [paimon \| dreaming]` | Check whether a local Skill file matches the version bundled in the binary |
 
@@ -184,6 +184,8 @@ printf '$paimon %s\n/paimon %s\n' "$request" "$request"
 
 ## Development & Testing
 
+Push development changes to `develop`. Review and test batches in a pull request from `develop` to `main` before merging.
+
 Unit and CLI tests create fictional profiles inside temporary directories:
 
 ```bash
@@ -194,9 +196,13 @@ direnv exec . cargo fmt --check
 direnv exec . cargo clippy --locked --all-targets -- -D warnings
 ```
 
+After moving a profile, use `build --output <file> --previous-profile <old-absolute-path>` to update its unedited generated instructions. See the [runtime guide](docs/runtime.md) for auditing with a pre-forget preview.
+
 ### Integration Tests with Irminsul
 
-If **Irminsul with Phase 5 lookup support (schema v9)** is checked out beside this repository, run the ignored integration suite from the Paimon root:
+GitHub Actions runs the full suite against an Irminsul commit pinned in the workflow.
+
+If **Irminsul with Phase 5 lookup support (schema v9 or later)** is checked out beside this repository, run the ignored integration suite from the Paimon root:
 
 ```bash
 cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test" && \
