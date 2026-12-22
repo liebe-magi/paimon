@@ -90,6 +90,8 @@ target/debug/paimon --dir "$agent" check
 target/debug/paimon --dir "$agent" context
 ```
 
+現状の追跡には対象 UUID、手順にはページ UUID、特定の説明には節 UUID、当時の根拠には記録 UUID を使います。[索引の書き方](docs/memory.md)も参照してください。
+
 作成された `$agent/IDENTITY.md` に架空の名前と役割を、`$agent/MEMORY.md` に「撮影機材の相談では世界樹のトピック `camera-a` を確認する」と書いてから `context` を再実行すると、組み立てられた開始文脈を Markdown で確認できます（出力には私的な内容が含まれるため共有先に注意してください）。
 
 ---
@@ -191,14 +193,14 @@ direnv exec . cargo clippy --locked --all-targets -- -D warnings
 
 ### Irminsul との結合試験
 
-隣に **Irminsul v0.4.0（スキーマ 5・[Irminsul PR #10](https://github.com/liebe-magi/irminsul/pull/10) 以降）** のソースがある場合は、Paimon のリポジトリ直下から実行できます（通常の `cargo test` では旧スキーマとの互換性のため除外しています）。
+隣に **Irminsul（Phase 5 の参照先解決に対応したスキーマ 9 版）** のソースがある場合は、Paimon のリポジトリ直下から実行できます（通常の `cargo test` では旧スキーマとの互換性のため除外しています）。
 
 ```fish
 direnv exec . cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test"
 and env IRMINSUL_BIN="$PWD/target/irminsul-test/debug/irminsul" direnv exec . cargo test --locked --test irminsul -- --ignored
 ```
 
-ビルド済みの場合は `IRMINSUL_BIN` に実行ファイルの絶対パスを指定して 2 行目から実行できます。[結合試験](tests/irminsul.rs)は毎回専用の世界樹を初期化し、複数 stdio 接続の並行記録、売却・色の訂正、単発観測と継続状態の区別、トピック改名と Dreaming、物理削除（`forget`）と残存点検を検証します（[結合試験の結果](docs/runtime.md#結合試験の結果)）。
+ビルド済みの場合は `IRMINSUL_BIN` に実行ファイルの絶対パスを指定して 2 行目から実行できます。[結合試験](tests/irminsul.rs)は毎回専用の世界樹を初期化し、複数 stdio 接続の並行記録、売却・色の訂正、単発観測と継続状態の区別、トピック・対象の改名、ページ分割・節の移動と Dreaming、物理削除（`forget`）と残存点検を検証します（[結合試験の結果](docs/runtime.md#結合試験の結果)）。
 
 ---
 

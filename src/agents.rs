@@ -35,7 +35,7 @@ pub fn render(profile: &Profile, root: &Path) -> io::Result<String> {
     body.push('\n');
     body.push_str(&format!(include_str!("../assets/session.md"), root = path));
     if profile.config.irminsul.is_some() {
-        body.push_str("- 世界樹の照会・記録は `irminsul` Skill に従う。照会では既知の話題に `memory_get`、未知の話題に `memory_search` を使い、接続できない場合と該当記録がない場合を区別する。\n");
+        body.push_str("- 世界樹の照会・記録は `irminsul` Skill に従う。索引には参照条件と対象・ページ・節・記録の UUID または従来のトピックを残す。既知の参照は `memory_get`（複数なら対応時に `memory_get_many`）で解決し、未知の話題は `memory_search` で探す。候補や移動先を照合し、接続できない場合と該当記録がない場合を区別する。\n");
         body.push_str("- 会話や作業中に本人の新しい事実、所有や状態の変化、今後の判断に効く決定理由、所有機器や運用に影響する重要な一次観測を得たら、明示的な保存依頼がなくても `memory_record` または `memory_correct` で自律的に記録・更新し、ツール成功後に応答内で記録内容を短く報告する（新トピックを作ったときは `MEMORY.md` にもポインタを追記する）。\n");
     } else {
         body.push_str("- 世界樹の接続は未指定。別の接続を選ばず、世界樹での確認が必要な事実は未確認と伝える。\n");

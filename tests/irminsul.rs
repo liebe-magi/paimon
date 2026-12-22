@@ -611,3 +611,115 @@ fn forget_and_profile_audit_prevent_restoring_deleted_memories() {
     assert!(!resumed.contains(&mem_id));
     assert!(!resumed.contains("夜明けの星"));
 }
+
+#[test]
+#[ignore = "Phase 5 の IRMINSUL_BIN で対象・ページ・節を照合する"]
+fn saved_references_survive_rename_split_and_correction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tree = root.join("tree");
+    init_tree(&tree);
+    init_profile(root, "guide", "巡回担当");
+    let local = |op: &str, v: Value| -> Value {
+        serde_json::from_str(&with_input(
+            irminsul().arg("--dir").arg(&tree).arg(op),
+            &v.to_string(),
+        ))
+        .unwrap()
+    };
+    let entity = local("entity-edit", json!({"op":"create","name":"巡回機"}))["id"].clone();
+    let mut writer = Client::connect(&tree);
+    let record = writer.call(
+        "memory_record",
+        json!({"request_id":"bc1991a0-c064-48c2-a257-d389ebea26b3",
+        "entity_ids":[entity],"valid_from":"2025-02-01T00:00:00Z",
+        "fact":{"text":"試験機は白色","source":{"kind":"statement","reference":"架空台帳A"}}}),
+    );
+    let page = "00000000-0000-4000-8000-000000000011";
+    let section = "00000000-0000-4000-8000-000000000012";
+    let other = "00000000-0000-4000-8000-000000000013";
+    let detail = "00000000-0000-4000-8000-000000000014";
+    let summary = "00000000-0000-4000-8000-000000000015";
+    let mut color = json!({"id":section,"version":0,"markdown":"白色","entities":[entity],
+        "sources":[{"id":record["id"],"version":1}]});
+    let mut check = json!({"id":other,"version":0,"markdown":"色の確認","questions":["塗装日はいつか"],
+        "requires":[{"id":section,"version":1}]});
+    local(
+        "wiki-edit",
+        json!({"pages":[{"id":page,"version":0,"title":"機材","sections":[color,check]}]}),
+    );
+    let guide = root.join("guide");
+    fs::write(
+        guide.join("MEMORY.md"),
+        format!("巡回機の現状は対象 {entity}、比較はページ {page}、色は節 {section}。"),
+    )
+    .unwrap();
+    let before = success(&guide, &["context"]);
+    assert!(
+        before.contains(section)
+            && before.contains(page)
+            && before.contains(entity.as_str().unwrap())
+    );
+    local(
+        "entity-edit",
+        json!({"op":"rename","id":entity,"version":1,"name":"調査機"}),
+    );
+    color["version"] = json!(1);
+    check["version"] = json!(1);
+    local(
+        "wiki-edit",
+        json!({"pages":[{"id":page,"version":1,"title":"機材","redirects":[detail,summary]},
+        {"id":detail,"version":0,"title":"外装","sections":[color]},
+        {"id":summary,"version":0,"title":"確認事項","sections":[check]}]}),
+    );
+    let mut reader = Client::connect(&tree);
+    let redirect = reader.call("memory_get", json!({"key":page}));
+    assert_eq!(redirect["reference"]["state"], "redirect");
+    assert_eq!(redirect["wiki"][0]["redirect_targets"][0]["title"], "外装");
+    let moved = reader.call("memory_get", json!({"key":section}));
+    assert_eq!(moved["reference"]["page_id"], detail);
+    assert_eq!(
+        moved["evidence"][0]["fact"]["source"]["reference"],
+        "架空台帳A"
+    );
+    let answer = reader.call("memory_get", json!({"key":summary}));
+    assert_eq!(answer["wiki"][0]["questions"][0], "塗装日はいつか");
+    let correction=writer.call("memory_correct",json!({"request_id":"61d52f4c-4c8f-4d80-924e-c00c3634ece7","reason":"転記誤り",
+        "entity_ids":[entity],"id":record["id"],"version":1,
+        "revision":{"correct":{"replacement":{"text":"試験機は銀色","source":{"kind":"statement","reference":"架空台帳B"}}}}}));
+    assert_eq!(before, success(&guide, &["context"]));
+    let now = reader.call("memory_get", json!({"key":entity}));
+    assert_eq!(now["entities"][0]["name"], "調査機");
+    assert_eq!(now["records"][0]["id"], correction["new"]["id"]);
+    assert_eq!(
+        now["records"][0]["fact"]["source"]["reference"],
+        "架空台帳B"
+    );
+    let stale = reader.call("memory_get", json!({"key":section}));
+    assert_eq!(stale["reference"]["state"], "stale");
+    assert_eq!(stale["evidence"], json!([]));
+    assert!(!stale.to_string().contains("白色"));
+    let batch = reader.call(
+        "memory_get_many",
+        json!({"keys":[entity, page, section, record["id"]]}),
+    );
+    let items = &batch["results"];
+    assert_eq!(items[0]["relations_at"], batch["as_of"]);
+    assert_eq!(items[1]["reference"]["state"], "redirect");
+    assert!(items[1].get("next_key").is_none());
+    assert_eq!(items[2]["reference"]["state"], "stale");
+    assert_eq!(items[2]["evidence_ids"], json!([]));
+    assert_eq!(items[3]["next_key"], correction["new"]["id"]);
+    assert_eq!(items[4]["record_ids"], items[0]["record_ids"]);
+    assert_eq!(batch["records"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        batch["wiki"][detail]["unreflected_ids"],
+        items[0]["record_ids"]
+    );
+    assert!(!batch.to_string().contains("白色"));
+    let old = reader.call("memory_get", json!({"key":record["id"]}));
+    assert_eq!(
+        old["reference"]["current_ids"],
+        json!([correction["new"]["id"]])
+    );
+}

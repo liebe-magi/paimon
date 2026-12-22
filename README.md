@@ -44,6 +44,8 @@ Client B ─┘    (P.A.I.M.O.N)
 | **P.A.I.M.O.N** (this repo) | Per agent | Persona, behavioral rules, working memory handoff, startup memory index (Layer 4) | Yes (profile & task handoff) |
 | [**Irminsul**](https://github.com/liebe-magi/irminsul) | Per user | Source-backed facts, events, decisions, revision history, grounded Wiki (Layers 1–3) | **Yes** |
 
+Save an entity UUID for current status, a page UUID for a guide, or a section UUID for a particular explanation. Keep a record UUID for the original claim. Legacy topic names still work.
+
 For example, when planning a trip: **Paimon** hands off *"next step: decide camera gear; check Irminsul topic `camera-a` for gear ownership"*, while **Irminsul** provides the up-to-date, cited fact of whether you still own that camera — even if another agent recorded a sale yesterday.
 
 ---
@@ -194,14 +196,14 @@ direnv exec . cargo clippy --locked --all-targets -- -D warnings
 
 ### Integration Tests with Irminsul
 
-If **Irminsul v0.4.0 (schema v5, [Irminsul PR #10](https://github.com/liebe-magi/irminsul/pull/10) or later)** is checked out beside this repository, run the ignored integration suite from the Paimon root:
+If **Irminsul with Phase 5 lookup support (schema v9)** is checked out beside this repository, run the ignored integration suite from the Paimon root:
 
 ```bash
 cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test" && \
   IRMINSUL_BIN="$PWD/target/irminsul-test/debug/irminsul" cargo test --locked --test irminsul -- --ignored
 ```
 
-If you already have a built binary, pass its absolute path via `IRMINSUL_BIN` in the second line. [`tests/irminsul.rs`](tests/irminsul.rs) spins up fresh temporary Irminsul workspaces to verify concurrent stdio writes, sales & color corrections, point-in-time observations vs. ongoing states, topic renames with Dreaming, and `forget` + `audit` end to end (see [Integration Test Results](docs/runtime.md#結合試験の結果), Japanese).
+If you already have a built binary, pass its absolute path via `IRMINSUL_BIN` in the second line. [`tests/irminsul.rs`](tests/irminsul.rs) spins up fresh temporary Irminsul workspaces to verify concurrent stdio writes, sales & color corrections, point-in-time observations vs. ongoing states, topic and entity renames, page splits, moved sections, and `forget` + `audit` end to end (see [Integration Test Results](docs/runtime.md#結合試験の結果), Japanese).
 
 ---
 

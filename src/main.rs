@@ -60,7 +60,7 @@ enum Command {
     Dreaming(DreamingCommand),
     /// 世界樹の忘却（物理削除）後にプロファイルと生成物の残存記述を点検する
     Audit {
-        /// 点検対象のトピック名・記録 ID・関連語（1つ以上）
+        /// 点検対象のトピック名・対象やページ等の UUID・関連語（1つ以上）
         #[arg(required = true, value_name = "TERM")]
         terms: Vec<String>,
         /// 出力済みの共通 AGENTS.md も合わせて点検する

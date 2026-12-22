@@ -86,6 +86,7 @@ fn rebuild_updates_one_private_file_for_both_clients() {
     assert!(updated.contains("新しい方針"));
     assert!(!updated.contains("元の方針"));
     assert!(updated.contains("`test-tree`"));
+    assert!(updated.contains("対象・ページ・節・記録の UUID"));
     assert!(updated.contains("memory_get") && updated.contains("memory_search"));
     assert!(updated.contains("memory_record") && updated.contains("memory_correct"));
     assert!(updated.contains("自律的に記録・更新") && updated.contains("短く報告"));
