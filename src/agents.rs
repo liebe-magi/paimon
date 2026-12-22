@@ -113,12 +113,29 @@ pub fn check(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub fn save(root: &Path, path: &Path, text: &str) -> io::Result<()> {
+pub fn save(
+    root: &Path,
+    path: &Path,
+    text: &str,
+    previous_profile: Option<&Path>,
+) -> io::Result<()> {
+    if previous_profile.is_some_and(|old| !old.is_absolute()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--previous-profile には移動前の正規化済み絶対パスを指定してください",
+        ));
+    }
     let (parent, target) = resolve_output(root, path)?;
     // 置換でファイルが入れ替わっても、既存の生成物の照合から公開までを直列化する。
     let dir = File::open(&parent)?;
     dir.lock()?;
-    let replace = read_generated(root, &target)?.is_some();
+    let replace = read_generated(previous_profile.unwrap_or(root), &target)?.is_some();
+    if previous_profile.is_some() && !replace {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "移動前の生成物が見つかりません",
+        ));
+    }
     let mut tmp = NamedTempFile::new_in(&parent)?;
     tmp.write_all(text.as_bytes())?;
     tmp.as_file().sync_all()?;

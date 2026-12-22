@@ -182,6 +182,8 @@ printf '$paimon %s\n/paimon %s\n' "$request" "$request"
 
 ## 開発とテスト
 
+開発中の変更は `develop` に push し、まとめて `main` へのプルリクエストでレビューとテストを行います。
+
 テストは一時ディレクトリに架空のプロファイルを作成して実行します。
 
 ```fish
@@ -193,7 +195,9 @@ direnv exec . cargo clippy --locked --all-targets -- -D warnings
 
 ### Irminsul との結合試験
 
-隣に **Irminsul（Phase 5 の参照先解決に対応したスキーマ 9 版）** のソースがある場合は、Paimon のリポジトリ直下から実行できます（通常の `cargo test` では旧スキーマとの互換性のため除外しています）。
+GitHub Actions ではワークフローに固定した Irminsul のコミットを使い、結合試験を含む全件を実行します。
+
+隣に **Irminsul（Phase 5 の参照先解決に対応したスキーマ 9 以降）** のソースがある場合は、Paimon のリポジトリ直下から実行できます（通常の `cargo test` では旧スキーマとの互換性のため除外しています）。
 
 ```fish
 direnv exec . cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test"

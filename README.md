@@ -184,6 +184,8 @@ printf '$paimon %s\n/paimon %s\n' "$request" "$request"
 
 ## Development & Testing
 
+Push development changes to `develop`. Review and test batches in a pull request from `develop` to `main` before merging.
+
 Unit and CLI tests create fictional profiles inside temporary directories:
 
 ```bash
@@ -196,7 +198,9 @@ direnv exec . cargo clippy --locked --all-targets -- -D warnings
 
 ### Integration Tests with Irminsul
 
-If **Irminsul with Phase 5 lookup support (schema v9)** is checked out beside this repository, run the ignored integration suite from the Paimon root:
+GitHub Actions runs the full suite against an Irminsul commit pinned in the workflow.
+
+If **Irminsul with Phase 5 lookup support (schema v9 or later)** is checked out beside this repository, run the ignored integration suite from the Paimon root:
 
 ```bash
 cargo build --locked --manifest-path ../irminsul/Cargo.toml --target-dir "$PWD/target/irminsul-test" && \

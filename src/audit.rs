@@ -32,6 +32,8 @@ pub struct Report {
 pub enum Error {
     #[error("点検する語を1つ以上指定してください（空文字・空白のみ・改行・NUL は不可）")]
     InvalidTerm,
+    #[error("irminsul forget --dry-run --audit-terms の JSON を標準入力で指定してください")]
+    InvalidPreview,
     #[error("{0}: {1}")]
     Io(PathBuf, #[source] io::Error),
     #[error("{}", format_report(.0))]
@@ -63,6 +65,19 @@ fn format_report(report: &Report) -> String {
 // Irminsul 側の検索正規化（NFKC + 小文字化）に揃える。
 fn normalize(s: &str) -> String {
     s.nfkc().collect::<String>().to_lowercase()
+}
+
+pub fn read_forget_preview(input: impl Read) -> Result<Vec<String>, Error> {
+    #[derive(serde::Deserialize)]
+    struct Preview {
+        dry_run: bool,
+        audit_terms: Vec<String>,
+    }
+    let preview: Preview = serde_json::from_reader(input).map_err(|_| Error::InvalidPreview)?;
+    if !preview.dry_run || preview.audit_terms.is_empty() {
+        return Err(Error::InvalidPreview);
+    }
+    Ok(preview.audit_terms)
 }
 
 fn prepare_terms(terms: &[String]) -> Result<Vec<String>, Error> {

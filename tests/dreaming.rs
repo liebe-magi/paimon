@@ -274,7 +274,7 @@ fn audit_continues_past_unreadable_entries_applies_nfkc_and_hides_terms() {
                 "AGENTS.md",
             ]
         )
-        .contains("残存は見つかりませんでした")
+        .contains("指定された語は点検した本文で見つかりませんでした")
     );
     success(&guide, &["dreaming", "unlock", lock_token.trim()]);
 
@@ -282,4 +282,50 @@ fn audit_continues_past_unreadable_entries_applies_nfkc_and_hides_terms() {
     for invalid in ["   ", "camera\na", "camera\ra"] {
         failure(root, &["--dir", "guide", "audit", invalid]);
     }
+}
+
+#[test]
+fn audit_reads_terms_from_the_forgetting_preview_without_echoing_them() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    success(root, &["init", "guide"]);
+    std::fs::write(root.join("guide/MEMORY.md"), "別名：架空の呼び名\n").unwrap();
+
+    let audit = |body: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_paimon"))
+            .current_dir(root)
+            .args(["--dir", "guide", "audit", "--forget-preview"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let found = audit(r#"{"dry_run":true,"audit_terms":["架空の呼び名"]}"#);
+    assert!(!found.status.success());
+    let err = String::from_utf8(found.stderr).unwrap();
+    assert!(err.contains("MEMORY.md:1"));
+    assert!(!err.contains("架空の呼び名"));
+    assert!(!audit(r#"{"dry_run":true}"#).status.success());
+    assert!(
+        !audit(r#"{"dry_run":false,"audit_terms":["架空"]}"#)
+            .status
+            .success()
+    );
+    assert!(
+        audit(r#"{"dry_run":true,"audit_terms":["未使用の別名"]}"#)
+            .status
+            .success()
+    );
 }

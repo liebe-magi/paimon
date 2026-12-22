@@ -304,3 +304,36 @@ fn build_and_check_detect_stale_or_invalid_outputs() {
         ],
     );
 }
+
+#[test]
+fn moved_profile_can_replace_only_its_unedited_previous_output() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    success(&root, &["init", "guide"]);
+    success(&root, &["--dir", "guide", "build", "--output", "AGENTS.md"]);
+    let old = root.join("guide");
+    let new = root.join("moved");
+    fs::rename(&old, &new).unwrap();
+    let output = root.join("AGENTS.md");
+    let generated = fs::read_to_string(&output).unwrap();
+    let args = ["--dir", "moved", "build", "--output", "AGENTS.md"];
+    failure(&root, &args);
+    let transfer = [
+        "--dir",
+        "moved",
+        "build",
+        "--output",
+        "AGENTS.md",
+        "--previous-profile",
+        old.to_str().unwrap(),
+    ];
+    fs::write(&output, format!("{generated}edited\n")).unwrap();
+    failure(&root, &transfer);
+    assert!(fs::read_to_string(&output).unwrap().ends_with("edited\n"));
+    fs::write(&output, generated).unwrap();
+    success(&root, &transfer);
+    success(&root, &["--dir", "moved", "check", "--output", "AGENTS.md"]);
+    let updated = fs::read_to_string(&output).unwrap();
+    assert!(updated.contains(new.to_str().unwrap()));
+    assert!(!updated.contains(old.to_str().unwrap()));
+}
