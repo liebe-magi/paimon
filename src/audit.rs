@@ -5,7 +5,7 @@ use std::{
     fs::File,
     io::{self, Read},
     os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::Path,
 };
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
@@ -13,7 +13,7 @@ use unicode_normalization::UnicodeNormalization;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
     pub label: String,
-    pub line: usize,
+    pub line: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +34,10 @@ pub enum Error {
     InvalidTerm,
     #[error("irminsul forget --dry-run --audit-terms の JSON を標準入力で指定してください")]
     InvalidPreview,
+    #[error("点検対象のプロファイルを読み込めません。構成は paimon check で確認してください")]
+    InvalidProfile,
     #[error("{0}: {1}")]
-    Io(PathBuf, #[source] io::Error),
+    Io(String, #[source] io::Error),
     #[error("{}", format_report(.0))]
     Findings(Report),
 }
@@ -45,7 +47,11 @@ fn format_report(report: &Report) -> String {
     if !report.hits.is_empty() {
         let mut section = format!("残存が見つかりました（{} 件）:", report.hits.len());
         for hit in &report.hits {
-            section.push_str(&format!("\n  {}:{}", hit.label, hit.line));
+            if let Some(line) = hit.line {
+                section.push_str(&format!("\n  {}:{}", hit.label, line));
+            } else {
+                section.push_str(&format!("\n  {}（名前）", hit.label));
+            }
         }
         sections.push(section);
     }
@@ -93,21 +99,51 @@ fn prepare_terms(terms: &[String]) -> Result<Vec<String>, Error> {
         if normalized.is_empty() {
             return Err(Error::InvalidTerm);
         }
-        if !prepared.contains(&normalized) {
-            prepared.push(normalized);
+        if let Ok(id) = uuid::Uuid::try_parse(&normalized) {
+            // Irminsul が受理するハイフンあり・なしを同じ参照として点検する。
+            prepared.push(id.hyphenated().to_string());
+            prepared.push(id.simple().to_string());
         }
+        prepared.push(normalized);
     }
+    prepared.sort_unstable();
+    prepared.dedup();
     Ok(prepared)
 }
 
-// 削除済み情報の本文・検索語を出力に複製しないよう、一致したラベルと行番号だけを重複なく記録する。
+fn contains_term(text: &str, terms: &[String]) -> bool {
+    let normalized = normalize(text);
+    terms.iter().any(|needle| normalized.contains(needle))
+}
+
+fn safe_label(path: &str, terms: &[String]) -> String {
+    const HIDDEN: &str = "[伏字]";
+    // パスの区切りを跨ぐ検索語は、パス全体を伏せる。
+    let normalized = normalize(path);
+    if terms
+        .iter()
+        .any(|term| term.contains('/') && normalized.contains(term))
+    {
+        return HIDDEN.to_owned();
+    }
+    path.split('/')
+        .map(|part| {
+            if contains_term(part, terms) {
+                HIDDEN
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn scan_text(label: &str, body: &str, terms: &[String], hits: &mut Vec<Hit>) {
     for (idx, line) in body.lines().enumerate() {
-        let normalized = normalize(line);
-        if terms.iter().any(|needle| normalized.contains(needle)) {
+        if contains_term(line, terms) {
             hits.push(Hit {
                 label: label.to_owned(),
-                line: idx + 1,
+                line: Some(idx + 1),
             });
         }
     }
@@ -149,7 +185,7 @@ fn scan_dir(
                 label: if rel_prefix.is_empty() {
                     ".".to_owned()
                 } else {
-                    rel_prefix.to_owned()
+                    safe_label(rel_prefix, terms)
                 },
                 reason: io::Error::from(e).to_string(),
             });
@@ -164,7 +200,7 @@ fn scan_dir(
                     label: if rel_prefix.is_empty() {
                         ".".to_owned()
                     } else {
-                        rel_prefix.to_owned()
+                        safe_label(rel_prefix, terms)
                     },
                     reason: io::Error::from(e).to_string(),
                 });
@@ -187,11 +223,27 @@ fn scan_dir(
         if should_skip_entry(&rel) {
             continue;
         }
+        let label = safe_label(&rel, terms);
+        // 親ディレクトリの名前だけが一致した場合は、子ごとにその一致を数えない。
+        let normalized_path = normalize(&rel);
+        let normalized_parent = normalize(rel_prefix);
+        if contains_term(&name, terms)
+            || terms.iter().any(|term| {
+                term.contains('/')
+                    && normalized_path.contains(term)
+                    && !normalized_parent.contains(term)
+            })
+        {
+            report.hits.push(Hit {
+                label: label.clone(),
+                line: None,
+            });
+        }
         let meta = match statat(dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
             Ok(meta) => meta,
             Err(e) => {
                 report.skipped.push(Skipped {
-                    label: rel,
+                    label,
                     reason: io::Error::from(e).to_string(),
                 });
                 continue;
@@ -201,22 +253,22 @@ fn scan_dir(
             FileType::RegularFile => match read_regular_at(dir, &name) {
                 Ok((body, file_id)) => {
                     scanned_inodes.insert(file_id);
-                    scan_text(&rel, &body, terms, &mut report.hits);
+                    scan_text(&label, &body, terms, &mut report.hits);
                 }
-                Err(reason) => report.skipped.push(Skipped { label: rel, reason }),
+                Err(reason) => report.skipped.push(Skipped { label, reason }),
             },
             FileType::Directory => {
                 let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
                 match openat(dir, name.as_str(), flags, Mode::empty()) {
                     Ok(sub) => scan_dir(&File::from(sub), &rel, terms, scanned_inodes, report),
                     Err(e) => report.skipped.push(Skipped {
-                        label: rel,
+                        label,
                         reason: io::Error::from(e).to_string(),
                     }),
                 }
             }
             _ => report.skipped.push(Skipped {
-                label: rel,
+                label,
                 reason: "シンボリックリンクまたは非対応エントリのため未点検".to_owned(),
             }),
         }
@@ -229,7 +281,13 @@ fn scan_output(
     scanned_inodes: &HashSet<(u64, u64)>,
     report: &mut Report,
 ) {
-    let label = format!("output:{}", path.display());
+    let label = format!("output:{}", safe_label(&path.to_string_lossy(), terms));
+    if contains_term(&path.to_string_lossy(), terms) {
+        report.hits.push(Hit {
+            label: label.clone(),
+            line: None,
+        });
+    }
     let mut file = match profile::open_document(path) {
         Ok(file) => file,
         Err(e) => {
@@ -274,10 +332,12 @@ fn scan_output(
 
 pub fn run(root: &Path, terms: &[String], output: Option<&Path>) -> Result<(), Error> {
     let prepared = prepare_terms(terms)?;
+    // 通常のプロファイルエラーに含まれる生のパスは点検結果に混ぜない。
+    profile::check(root).map_err(|_| Error::InvalidProfile)?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
     let root_fd = File::from(
         open(root.components().as_path(), flags, Mode::empty())
-            .map_err(|e| Error::Io(root.into(), e.into()))?,
+            .map_err(|e| Error::Io(safe_label(&root.to_string_lossy(), &prepared), e.into()))?,
     );
 
     let mut report = Report::default();

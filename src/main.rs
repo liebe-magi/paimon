@@ -276,12 +276,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             output,
             forget_preview,
         } => {
-            profile::check(dir)?;
             if forget_preview {
                 terms.extend(audit::read_forget_preview(std::io::stdin().lock())?);
             }
             audit::run(dir, &terms, output.as_deref())?;
-            "指定された語は点検した本文で見つかりませんでした\n".to_owned()
+            "指定された語は点検した本文と名前で見つかりませんでした\n".to_owned()
         }
         Command::Skill(command) => {
             if cli.dir.is_some() {

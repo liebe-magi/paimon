@@ -274,7 +274,7 @@ fn audit_continues_past_unreadable_entries_applies_nfkc_and_hides_terms() {
                 "AGENTS.md",
             ]
         )
-        .contains("指定された語は点検した本文で見つかりませんでした")
+        .contains("指定された語は点検した本文と名前で見つかりませんでした")
     );
     success(&guide, &["dreaming", "unlock", lock_token.trim()]);
 
@@ -328,4 +328,63 @@ fn audit_reads_terms_from_the_forgetting_preview_without_echoing_them() {
             .status
             .success()
     );
+}
+
+#[test]
+fn audit_matches_uuid_forms_and_redacts_sensitive_path_components() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    success(root, &["init", "guide"]);
+    let guide = root.join("guide");
+    let canonical = "aaaaaaaa-0123-4567-89ab-cccccccccccc";
+    let simple = "aaaaaaaa0123456789abcccccccccccc";
+    let name = "fictional-name";
+    let display_name = "ＦＩＣＴＩＯＮＡＬ-ＮＡＭＥ";
+    let directory = guide.join("memory/index").join(display_name);
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("note.md"), format!("{simple}\n")).unwrap();
+    let file_name = guide.join("memory/index").join(format!("{simple}.md"));
+    fs::write(file_name, "別の本文\n").unwrap();
+    let out = format!("old-{canonical}.md");
+    fs::write(root.join(&out), "別の本文\n").unwrap();
+
+    let err = failure(
+        &guide,
+        &[
+            "audit",
+            canonical,
+            name,
+            "--output",
+            root.join(&out).to_str().unwrap(),
+        ],
+    );
+    assert!(err.contains("memory/index/[伏字]（名前）"));
+    assert!(err.contains("memory/index/[伏字]/note.md:1"));
+    assert!(err.contains("[伏字]（名前）"));
+    for term in [canonical, simple, name, display_name] {
+        assert!(!err.contains(term), "{term} leaked in {err}");
+    }
+    let output_only = failure(
+        &guide,
+        &[
+            "audit",
+            simple,
+            "--output",
+            root.join(&out).to_str().unwrap(),
+        ],
+    );
+    assert!(output_only.contains("output:"));
+    assert!(output_only.contains("[伏字]（名前）"));
+    assert!(!output_only.contains(canonical));
+
+    // 同じ名前を持つリンクを本文として開かず、未点検欄でもパスを伏せる。
+    symlink(
+        "missing.md",
+        guide.join("memory/index/output:fictional-name.md"),
+    )
+    .unwrap();
+    let err = failure(&guide, &["audit", "output:fictional-name"]);
+    assert!(!err.contains("output:fictional-name"));
+    assert!(err.contains("memory/index/[伏字]（名前）"));
+    assert!(err.contains("memory/index/[伏字]:"));
 }
