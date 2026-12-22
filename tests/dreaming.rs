@@ -344,7 +344,15 @@ fn audit_matches_uuid_forms_and_redacts_sensitive_path_components() {
     fs::create_dir(&directory).unwrap();
     fs::write(directory.join("note.md"), format!("{simple}\n")).unwrap();
     let file_name = guide.join("memory/index").join(format!("{simple}.md"));
-    fs::write(file_name, "別の本文\n").unwrap();
+    fs::write(&file_name, "別の本文\n").unwrap();
+    // プロファイル内の同一ファイルを --output にも指定した場合、名前の一致を二重計上しない。
+    let same_file = failure(
+        &guide,
+        &["audit", canonical, "--output", file_name.to_str().unwrap()],
+    );
+    assert!(same_file.contains("残存が見つかりました（2 件）:"));
+    assert!(same_file.contains("memory/index/[伏字]（名前）"));
+    assert!(!same_file.contains("output:"));
     let out = format!("old-{canonical}.md");
     fs::write(root.join(&out), "別の本文\n").unwrap();
 

@@ -281,16 +281,18 @@ fn scan_output(
     scanned_inodes: &HashSet<(u64, u64)>,
     report: &mut Report,
 ) {
-    let label = format!("output:{}", safe_label(&path.to_string_lossy(), terms));
-    if contains_term(&path.to_string_lossy(), terms) {
-        report.hits.push(Hit {
-            label: label.clone(),
-            line: None,
-        });
-    }
+    let raw_path = path.to_string_lossy();
+    let label = format!("output:{}", safe_label(&raw_path, terms));
+    let name_matched = contains_term(&raw_path, terms);
     let mut file = match profile::open_document(path) {
         Ok(file) => file,
         Err(e) => {
+            if name_matched {
+                report.hits.push(Hit {
+                    label: label.clone(),
+                    line: None,
+                });
+            }
             report.skipped.push(Skipped {
                 label,
                 reason: e.to_string(),
@@ -301,6 +303,12 @@ fn scan_output(
     let meta = match file.metadata() {
         Ok(meta) => meta,
         Err(e) => {
+            if name_matched {
+                report.hits.push(Hit {
+                    label: label.clone(),
+                    line: None,
+                });
+            }
             report.skipped.push(Skipped {
                 label,
                 reason: e.to_string(),
@@ -309,15 +317,27 @@ fn scan_output(
         }
     };
     if !meta.is_file() {
+        if name_matched {
+            report.hits.push(Hit {
+                label: label.clone(),
+                line: None,
+            });
+        }
         report.skipped.push(Skipped {
             label,
             reason: "通常ファイルではありません".to_owned(),
         });
         return;
     }
-    // --output がプロファイル内の同一ファイルを指す場合は、二重計上を避ける。
+    // --output がプロファイル内の同一ファイルを指す場合は、名前・本文とも二重計上を避ける。
     if scanned_inodes.contains(&(meta.dev(), meta.ino())) {
         return;
+    }
+    if name_matched {
+        report.hits.push(Hit {
+            label: label.clone(),
+            line: None,
+        });
     }
     let mut body = String::new();
     if let Err(e) = file.read_to_string(&mut body) {

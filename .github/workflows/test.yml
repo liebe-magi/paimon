@@ -18,8 +18,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: liebe-magi/irminsul
-          # Pin the protocol and schema used by this integration suite.
-          ref: 39824205a2cac648beeabdfb25da75ec782de3d4
+          # Pin the protocol and schema used by this integration suite (update when Irminsul main advances).
+          ref: 28a08bfef9e13576cffe49f7673785c08197255d
           path: irminsul-test
           persist-credentials: false
       - run: cargo build --locked --manifest-path irminsul-test/Cargo.toml

@@ -126,7 +126,7 @@ fn init_profile(root: &Path, name: &str, role: &str) {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
+#[ignore = "IRMINSUL_BIN に Irminsul の実行ファイルが必要（README.md 参照）"]
 fn resume_after_sale_on_another_connection() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -242,7 +242,7 @@ fn resume_after_sale_on_another_connection() {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
+#[ignore = "IRMINSUL_BIN に Irminsul の実行ファイルが必要（README.md 参照）"]
 fn correction_keeps_the_original_reference_for_history_only() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -300,7 +300,7 @@ fn correction_keeps_the_original_reference_for_history_only() {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
+#[ignore = "IRMINSUL_BIN に Irminsul の実行ファイルが必要（README.md 参照）"]
 fn concurrent_access_occurrences_and_topic_rename_with_dreaming() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -471,7 +471,7 @@ fn concurrent_access_occurrences_and_topic_rename_with_dreaming() {
 }
 
 #[test]
-#[ignore = "Irminsul v0.4.0（スキーマ 5・PR #10 以降）の実行ファイルが必要（README.md 参照）"]
+#[ignore = "IRMINSUL_BIN に Irminsul の実行ファイルが必要（README.md 参照）"]
 fn forget_and_profile_audit_prevent_restoring_deleted_memories() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
