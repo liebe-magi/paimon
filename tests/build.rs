@@ -100,6 +100,39 @@ fn rebuild_updates_one_private_file_for_both_clients() {
 }
 
 #[test]
+fn transport_selects_only_matching_instructions() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    success(root, &["init", "."]);
+    let configure = |body: &str| {
+        fs::write(
+            root.join("paimon.toml"),
+            format!("schema_version = 1\n[irminsul]\n{body}"),
+        )
+        .unwrap();
+        (success(root, &["build"]), success(root, &["context"]))
+    };
+    let mcp = configure("connection = 'test-tree'");
+    assert_eq!(
+        mcp,
+        configure("transport = 'mcp'\nconnection = 'test-tree'")
+    );
+    assert!(!mcp.0.contains("irminsul remote") && !mcp.1.contains("irminsul remote"));
+
+    let (build, context) = configure("transport = 'remote'");
+    for text in [&build, &context] {
+        assert!(text.contains("MCP ではなく、設定済みの `irminsul remote` CLI"));
+        assert!(text.contains("切り替えない"));
+        assert!(!text.contains("MCP 接続は"));
+    }
+    assert!(build.contains("`irminsul-remote` Skill") && !build.contains("memory_"));
+    for command in ["inspect", "inspect-many", "search", "record", "correct"] {
+        assert!(build.contains(&format!("`irminsul remote {command}`")));
+    }
+    assert!(build.contains("自律的に記録・更新") && !build.contains("接続は未指定"));
+}
+
+#[test]
 fn build_protects_sources_links_and_unrelated_or_edited_files() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

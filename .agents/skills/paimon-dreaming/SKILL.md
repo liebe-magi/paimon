@@ -15,7 +15,7 @@ Paimon の Dreaming は、選択したプロファイル自身の記憶索引・
 
 ## 2. 索引と参照先の棚卸し
 
-プロファイルの `paimon.toml` で指定された世界樹の MCP 接続を使い、公式 `irminsul` Skill に従って参照先を照合する。世界樹の接続が未指定または利用不能な場合は、ローカルで可能な作業メモ整理・報告作成だけを行い、確認不能な参照先を推測で書き換えない。
+プロファイルの `paimon.toml` で指定された世界樹の接続方式を使って参照先を照合する。MCP（`transport` の省略時）なら `connection` の接続と公式 `irminsul` Skill、`transport = "remote"` なら `irminsul remote` CLI と公式 `irminsul-remote` Skill に従う。以下のツール名は MCP のもの。リモート CLI では `memory_get` を `inspect`、`memory_get_many` を `inspect-many`、`memory_search` を `search` に読み替え、一括取得は配備先が対応する場合に使う。別の接続方式には切り替えない。世界樹の接続が未指定または利用不能な場合は、ローカルで可能な作業メモ整理・報告作成だけを行い、確認不能な参照先を推測で書き換えない。
 
 - **現行・改名の確認**　索引（`MEMORY.md`・`memory/index/`）や作業メモに記載された対象・ページ・節・記録の UUID やトピック名を `memory_get`（複数のキーがありツール一覧にあれば `memory_get_many`、必要なら `memory_search`）で確認する。世界樹側でトピックが改名され旧スラッグが別名として残っている場合は、一意に確認した新しいスラッグへ索引を更新する。対象の統合や節の移動では元の UUID を維持する。分割時は `redirect_targets` を比較し、参照条件と対応が確認できるまで書き換えない。一括取得済みの `next_key` は結果一覧で引き、`reference.current_ids` の未取得候補だけを照会し、当時の根拠への参照は保持する。
 - **単発観測と継続状態の区別**　`temporal_kind` が `occurrence`（`status` が `occurred`）の記録は一時点の出来事・観測であり、現在の継続状態として索引や作業メモに固定しない。
@@ -26,7 +26,7 @@ Paimon の Dreaming は、選択したプロファイル自身の記憶索引・
 
 - 完了した作業メモや更新が必要なメモは、必ず手順1で取得した版を使って `paimon --dir "$profile" working save "$name" --if-match "$revision"` または `paimon --dir "$profile" working remove "$name" --if-match "$revision"` で更新・削除する。
 - 競合エラー（通常セッションがその間に更新した）が出た場合は、版を差し替えて再送せず、`working show "$name" --with-revision` で最新内容を読み直して判断する。
-- 完了した作業メモから他エージェントとも共有すべき根拠明確な本人の事実・決定が見つかった場合は、世界樹に未反映かを `memory_get` / `memory_search` で確認し、機密・非公開指定に該当しない範囲であれば `irminsul` Skill に従って記録して報告に残す（判断が分かれる内容や共有範囲が不明なものは提案に残して本人へ確認する）。
+- 完了した作業メモから他エージェントとも共有すべき根拠明確な本人の事実・決定が見つかった場合は、世界樹に未反映かを `memory_get` / `memory_search` で確認し、機密・非公開指定に該当しない範囲であれば接続方式に対応する公式 Skill に従って記録して報告に残す（判断が分かれる内容や共有範囲が不明なものは提案に残して本人へ確認する）。
 
 ## 4. 内省と変更提案（未承認提案の分離）
 

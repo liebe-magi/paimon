@@ -35,7 +35,7 @@ Client A ─┐
           ├─ Selected profile ── Persona, rules, working memory, recall index
 Client B ─┘    (P.A.I.M.O.N)
     │
-    └─────── MCP ── Personal Irminsul ── Long-term memory, history & grounded Wiki
+    └─ MCP / remote CLI ── Personal Irminsul ── Long-term memory, history & grounded Wiki
                        (Irminsul)
 ```
 
@@ -66,7 +66,7 @@ Created by `paimon init <path>`:
 
 | Relative path | Role | Primary updater |
 |---|---|---|
-| `paimon.toml` | Profile settings such as the Irminsul MCP server name (no credentials) | User |
+| `paimon.toml` | Profile settings such as the Irminsul transport and MCP server name (no credentials) | User |
 | `IDENTITY.md` | Agent name, role, and self-identification | User |
 | `SOUL.md` | Values, communication style, and relationship with the user | User (proposals require consent) |
 | `AGENTS.md` | Workflow rules, approval boundaries, and memory hygiene | User |
@@ -162,6 +162,7 @@ printf '$paimon %s\n/paimon %s\n' "$request" "$request"
 ```
 
 - Use `$paimon` in [Codex](https://developers.openai.com/codex/skills/) or `/paimon` in [Antigravity](https://antigravity.google/docs/skills/).
+- Where MCP is unavailable, set `transport = "remote"` under `[irminsul]` in `paimon.toml` to connect through the `irminsul remote` CLI ([setup](docs/runtime.md#mcp-を使えない環境), Japanese).
 - To use Paimon in another project, copy [`.agents/skills/paimon/SKILL.md`](.agents/skills/paimon/SKILL.md) (and optionally [`paimon-dreaming`](.agents/skills/paimon-dreaming/SKILL.md)) into that project's `.agents/skills/` directory, and verify against the binary with `paimon skill check <path>/SKILL.md` (append `dreaming` for the Dreaming Skill).
 
 ### Coexistence and Isolation with Client Native Memory

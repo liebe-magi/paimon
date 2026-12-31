@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, ChildStdout, Command, Stdio},
 };
@@ -97,6 +98,15 @@ impl Drop for Client {
     fn drop(&mut self) {
         drop(self.child.stdin.take());
         let _ = self.child.wait();
+    }
+}
+
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -722,4 +732,87 @@ fn saved_references_survive_rename_split_and_correction() {
         old["reference"]["current_ids"],
         json!([correction["new"]["id"]])
     );
+}
+
+#[test]
+#[ignore = "IRMINSUL_BIN に Irminsul の実行ファイルが必要（README.md 参照）"]
+fn remote_cli_uses_the_same_references_without_mcp() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    success(root, &["init", "guide"]);
+    fs::write(
+        root.join("guide/paimon.toml"),
+        "schema_version = 1\n[irminsul]\ntransport = 'remote'\n",
+    )
+    .unwrap();
+    let instructions = success(root, &["--dir", "guide", "build"]);
+
+    let tree = root.join("tree");
+    init_tree(&tree);
+    fs::remove_file(tree.join("stdio.json")).unwrap();
+    let token = "test-only-token-0123456789abcdef0123456789";
+    let token_file = root.join("remote.token");
+    for (path, body) in [
+        (
+            tree.join("agents.json"),
+            json!([{"name":"remote-test","token":token}]).to_string(),
+        ),
+        (token_file.clone(), token.to_owned()),
+    ] {
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let mut server = Server(
+        irminsul()
+            .args(["--http", "--api", "--listen", "127.0.0.1:0"])
+            .arg(&tree)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut log = BufReader::new(server.0.stderr.take().unwrap()).lines();
+    let url = log
+        .find_map(|line| {
+            line.unwrap()
+                .strip_prefix("Irminsul JSON API ")
+                .map(|url| url.strip_suffix("/api/v1/memory").unwrap().to_owned())
+        })
+        .unwrap();
+    // 起動指示に載るコマンドだけを使い、案内した操作が実在することも確かめる。
+    let remote = |args: &[&str], input: Value| -> Value {
+        assert!(instructions.contains(&format!("`irminsul remote {}`", args[0])));
+        let mut command = irminsul();
+        command
+            .arg("remote")
+            .args(args)
+            .env("IRMINSUL_REMOTE_URL", &url)
+            .env("IRMINSUL_REMOTE_TOKEN_FILE", &token_file)
+            .env_remove("IRMINSUL_REMOTE_CA_FILE");
+        serde_json::from_str(&with_input(&mut command, &input.to_string())).unwrap()
+    };
+    let source = json!({"kind":"statement","reference":"架空の会話"});
+    let saved = remote(
+        &["record"],
+        json!({"request_id":"0c7b9f43-93b0-4e7d-8a0e-54d6f1a3f001","topic":"camera-a",
+            "fact":{"text":"カメラは白色","source":source}}),
+    );
+    fs::write(
+        root.join("guide/MEMORY.md"),
+        "撮影機材の相談では camera-a を確認",
+    )
+    .unwrap();
+    assert!(success(root, &["--dir", "guide", "context"]).contains("camera-a"));
+    let found = remote(&["search", "カメラ"], Value::Null);
+    assert_eq!(found["records"][0]["id"], saved["id"]);
+    remote(
+        &["correct"],
+        json!({"request_id":"0c7b9f43-93b0-4e7d-8a0e-54d6f1a3f002","id":saved["id"],
+            "version":saved["version"],"reason":"転記誤り",
+            "revision":{"correct":{"replacement":{"text":"カメラは銀色","source":source}}}}),
+    );
+    let now = remote(&["inspect", "camera-a"], Value::Null);
+    assert_eq!(now["records"][0]["fact"]["text"], "カメラは銀色");
+    let many = remote(&["inspect-many", "camera-a", "missing"], Value::Null);
+    assert_eq!(many["results"][0]["reference"]["state"], "resolved");
+    assert_eq!(many["results"][1]["reference"]["state"], "not_found");
 }

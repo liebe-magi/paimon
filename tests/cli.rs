@@ -142,6 +142,9 @@ fn invalid_config_never_echoes_input() {
         "schema_version = 1\n[irminsul]\nconnection = 'two words'",
         "schema_version = 1\n[irminsul]\nconnection = 'test'\ntoken = 'private-value'",
         "schema_version = 1\n[irminsul]\nconnection = 'private-value",
+        "schema_version = 1\n[irminsul]\ntransport = 'mcp'",
+        "schema_version = 1\n[irminsul]\ntransport = 'private-value'",
+        "schema_version = 1\n[irminsul]\ntransport = 'remote'\nconnection = 'private-value'",
     ] {
         fs::write(root.join("paimon.toml"), config).unwrap();
         for cmd in ["check", "context"] {

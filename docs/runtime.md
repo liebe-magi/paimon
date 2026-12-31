@@ -21,7 +21,18 @@ schema_version = 1
 connection = "irminsul"
 ```
 
-必須は `schema_version = 1` のみ。初期状態では `[irminsul]` をコメントアウトしている。指定する場合はクライアントの MCP 接続名を `connection` に書く。空文字列、空白・制御文字・バッククォートを含む名前、未定義の設定項目は受け付けない。認証情報はクライアント側だけで管理する。
+必須は `schema_version = 1` のみ。初期状態では `[irminsul]` をコメントアウトしている。MCP を使う場合はクライアントの接続名を `connection` に書く。空文字列、空白・制御文字・バッククォートを含む名前、未定義の設定項目は受け付けない。認証情報はクライアント側だけで管理する。
+
+MCP を使えない環境では、`irminsul remote` CLI から JSON API に接続する方式を選ぶ。
+
+```toml
+schema_version = 1
+
+[irminsul]
+transport = "remote"
+```
+
+`transport` は `mcp`（省略時）または `remote`。`build` と `context` は選んだ方式だけを案内し、`build` は対応する Skill とコマンドの名前も示す。`remote` の接続先は Irminsul の環境変数で決まるため、`connection` を併記すると拒否する。`transport` に未対応の旧版 Paimon はこの設定を不正として止まるため、先に CLI と配置済みの Skill を更新する。
 
 ### 共通の AGENTS.md の生成
 
@@ -56,7 +67,7 @@ connection = "irminsul"
 
 ### エージェント側の Dreaming と排他
 
-[paimon-dreaming Skill](../.agents/skills/paimon-dreaming/SKILL.md) を使い、Paimon CLI のオフライン・疎結合を維持したままエージェント自身が MCP で世界樹を照会し、短い索引（`MEMORY.md`）と詳細索引（`memory/index/`）の棚卸し、完了した作業メモの整理、`dreaming/reports/` への記録、`dreaming/proposals/` への人格・行動原則変更案の作成を行う。未承認の提案は `context` や `build` に含めない。
+[paimon-dreaming Skill](../.agents/skills/paimon-dreaming/SKILL.md) を使い、Paimon CLI のオフライン・疎結合を維持したままエージェント自身が設定した接続方式で世界樹を照会し、短い索引（`MEMORY.md`）と詳細索引（`memory/index/`）の棚卸し、完了した作業メモの整理、`dreaming/reports/` への記録、`dreaming/proposals/` への人格・行動原則変更案の作成を行う。未承認の提案は `context` や `build` に含めない。
 
 - `paimon [--dir <path>] dreaming lock [--ttl <secs>]` は `dreaming/.lock` を一時ファイル（ランダム接尾辞付き）からモード 0600 で原子的に作成し、発行したトークンを標準出力に返す。`--ttl` は **60〜604800 秒**（1分〜7日、既定 1800 秒）の範囲で検証し、範囲外は拒否する。有効期限（`expires_at_unix`、旧形式ロックは `acquired_at_unix + 1800` で代替）が過ぎた失効ロックは次回の `lock` 実行時に自動回収する。有効なロックが残っている場合は、トークンを除いた既存ロックの情報（プロセス ID・取得時刻・失効時刻・状態）を示して拒否する。
 - `paimon [--dir <path>] dreaming renew <token> [--ttl <secs>]` は有効な（未失効かつトークン一致の）ロックに限り、有効期限を現在時刻から指定秒数（60〜604800 秒、既定 1800 秒）先へ延長する。作業が 30 分を超えそうな場合は事前に延長する。`renew` や `unlock` で競合エラーになった場合は、TTL 切れ等でロックを失っているため作業を続行せず状態を確認する。
@@ -88,7 +99,7 @@ paimon init ~/my-agent
 
 1. Paimon は新しいプロファイルに汎用テンプレートを用意する。既存のファイルがある場合は上書きせず、どのパスが重なったかを示す。
 2. 本人がエージェントの名前と役割、関係、対話の姿勢、作業方針を決める。世界樹へのポインタは空で始められる。
-3. クライアント側で世界樹の MCP 接続を用意し、プロファイルから使う接続を選ぶ。既存の接続も使えるようにする。接続先が見つからない場合に別の世界樹へ自動で切り替えない。
+3. クライアント側で世界樹の MCP 接続を用意し、プロファイルから使う接続を選ぶ。既存の接続も使えるようにする。MCP を使えない環境では[リモート CLI](#mcp-を使えない環境)を用意する。接続先が見つからない場合に別の世界樹へ自動で切り替えない。
 4. `build` で共通の起動指示を生成し、内容を本人が確認して選んだクライアントで読み込む。単発の確認には `context` も使える。
 
 ### 既に人格設定を持っている場合
@@ -114,6 +125,7 @@ Paimon CLI はクライアントの設定ファイルを自動変更しない。
 - [ ] プロファイルを切り替えるとき、また旧セッションの文脈を持ち込みたくないときは **新規会話** を開始する。
 - [ ] クライアント標準メモリから古い手掛かりが想起された場合でも、**本人の事実・所有状況・判断理由は世界樹（Irminsul）の現行記録と出典**、**人格・行動原則・承認条件は選択したプロファイル**を根拠とする（標準メモリだけで事実や行動原則を更新しない）。
 - [ ] `paimon check --output <生成先>` または `paimon build --output <生成先> --check` で、生成済み `AGENTS.md` が最新であることを確認する。
+- [ ] `transport = "remote"` の場合、クライアントのシェルで `irminsul remote search <語>` が成功することを確認する（[準備](#mcp-を使えない環境)）。以下のクライアント別の MCP の項目は対象外。
 - [ ] `paimon skill check <配置先>/SKILL.md`（および世界樹の `irminsul skill check`）で、ローカル配置した Skill がバイナリ同梱版と一致していることを確認する。
 
 #### Codex（単体 CLI・T3 Code 経由）
@@ -156,7 +168,7 @@ Paimon CLI はクライアントの設定ファイルを自動変更しない。
 
 ## 3. Irminsul との接続
 
-クライアントがアーカーシャに直接 MCP で接続する。Irminsul の MCP ツールを使い、独自のサーバー拡張を要求しない。プロファイルの名前と世界樹が接続設定から決める記録者は別の情報である。
+既定ではクライアントがアーカーシャに直接 MCP で接続する。Irminsul の MCP ツールを使い、独自のサーバー拡張を要求しない。プロファイルの名前と世界樹が接続設定から決める記録者は別の情報である。
 
 索引に保存した対象 UUID を `memory_get` に渡す。次の例は架空の UUID。すでに分かった対象と節を一緒に確認するときは、対応サーバーの `memory_get_many` に選んだキーだけを渡す。
 
@@ -172,6 +184,24 @@ Paimon CLI はクライアントの設定ファイルを自動変更しない。
 - 通常照会では原記録・Wiki・未反映の記録を読む。対象が一意なら返された関係の根拠と期間も確認する。一括取得では各参照の解決結果と共有の原文を照合する。未確認の資料や問いがあれば保留する。
 - 共有可能な記録の追加は `memory_record`、訂正・変化・撤回は `memory_correct` を使う。書き込みの成功とローカルのメモ更新は別々に確認する。失敗を成功と報告しない。
 - 引数、時点と履歴、関係、競合と再送の仕様は [Irminsul の実行方式](https://github.com/liebe-magi/irminsul/blob/main/docs/runtime.md) と接続先の公式 Skill に従う。Skills over MCP またはローカル Skill を利用する。プロファイルごとにツール仕様を複製しない。
+
+### MCP を使えない環境
+
+`paimon.toml` に `transport = "remote"` を指定し、`build` で起動指示を再生成する。エージェントは `irminsul remote` で同じ世界樹を検索・取得・記録・訂正する。索引の UUID とトピックは MCP と共通で、書き換えは不要。
+
+1. サーバー側で JSON API を有効にし（`irminsul --http --api`）、接続元専用のトークンを登録して HTTPS で中継する。
+2. クライアント側に `irminsul` の実行ファイルと `irminsul-remote` Skill を配置し、エージェントの起動環境に `IRMINSUL_REMOTE_URL` と `IRMINSUL_REMOTE_TOKEN_FILE` を設定する。詳細は [Irminsul の手順](https://github.com/liebe-magi/irminsul/blob/main/docs/runtime.md#mcp-を使わない別端末からの接続)に従う。
+3. クライアントのサンドボックスで、CLI の実行、トークンファイルの読み取り、接続先への通信を許可する。
+
+プロファイルの `AGENTS.md` は本人が管理する文章で、`build` は書き換えない。「MCP 接続 `irminsul`」のように方式を固定した記述があれば、本人が「世界樹」などに直す。環境ごとに方式が異なる場合は、`paimon.toml` を環境ごとに用意する。
+
+| MCP | リモート CLI |
+|---|---|
+| `memory_search` | `irminsul remote search` |
+| `memory_get` | `irminsul remote inspect` |
+| `memory_get_many` | `irminsul remote inspect-many` |
+| `memory_record` | `irminsul remote record` |
+| `memory_correct` | `irminsul remote correct` |
 
 ### 結合試験の結果
 
