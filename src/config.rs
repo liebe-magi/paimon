@@ -1,17 +1,36 @@
 use serde::Deserialize;
 use thiserror::Error;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Config {
-    schema_version: u32,
     pub irminsul: Option<Irminsul>,
+}
+
+pub enum Irminsul {
+    Mcp { connection: String },
+    Remote,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Irminsul {
-    pub connection: String,
+struct RawConfig {
+    schema_version: u32,
+    irminsul: Option<RawIrminsul>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIrminsul {
+    #[serde(default)]
+    transport: Transport,
+    connection: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Transport {
+    #[default]
+    Mcp,
+    Remote,
 }
 
 #[derive(Debug, Error)]
@@ -24,11 +43,15 @@ pub enum ConfigError {
         "irminsul.connection には空白・制御文字・バッククォートを含まない接続名を指定してください"
     )]
     Connection,
+    #[error(
+        "irminsul.transport が remote の場合は connection を指定できません（接続先は IRMINSUL_REMOTE_URL で設定します）"
+    )]
+    RemoteConnection,
 }
 
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     // TOML のエラー本文には誤って書かれた認証情報が含まれる可能性がある。
-    let config: Config = toml::from_str(text).map_err(|err| {
+    let config: RawConfig = toml::from_str(text).map_err(|err| {
         let location = err.span().map(|span| {
             let line = text.as_bytes()[..span.start]
                 .iter()
@@ -42,13 +65,22 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     if config.schema_version != 1 {
         return Err(ConfigError::Version);
     }
-    if let Some(tree) = &config.irminsul {
-        let name = &tree.connection;
-        if name.is_empty()
-            || name.contains(|c: char| c.is_whitespace() || c.is_control() || c == '`')
+    let irminsul = config.irminsul.map(resolve).transpose()?;
+    Ok(Config { irminsul })
+}
+
+fn resolve(raw: RawIrminsul) -> Result<Irminsul, ConfigError> {
+    match (raw.transport, raw.connection) {
+        (Transport::Mcp, Some(connection))
+            if !connection.is_empty()
+                && !connection
+                    .contains(|c: char| c.is_whitespace() || c.is_control() || c == '`') =>
         {
-            return Err(ConfigError::Connection);
+            Ok(Irminsul::Mcp { connection })
         }
+        (Transport::Mcp, _) => Err(ConfigError::Connection),
+        (Transport::Remote, None) => Ok(Irminsul::Remote),
+        // 接続先を決めるのは環境変数なので、効かない接続名で選べたように見せない。
+        (Transport::Remote, Some(_)) => Err(ConfigError::RemoteConnection),
     }
-    Ok(config)
 }

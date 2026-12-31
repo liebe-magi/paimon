@@ -33,7 +33,7 @@ Paimon は、姉妹プロジェクトの [**Irminsul（世界樹）**](https://g
                 ├─ 選択したプロファイル ── 人格・行動方針・作業の続き・想起索引
 クライアント B ─┘      (P.A.I.M.O.N)
         │
-        └───────── MCP ── 個人の世界樹 ── 出典・時点・訂正履歴付きの長期記憶 ＆ Wiki
+        └─ MCP / リモート CLI ── 個人の世界樹 ── 出典・時点・訂正履歴付きの長期記憶 ＆ Wiki
                            (Irminsul)
 ```
 
@@ -62,7 +62,7 @@ Paimon は、姉妹プロジェクトの [**Irminsul（世界樹）**](https://g
 
 | 相対パス | 役割 | 主な更新者 |
 |---|---|---|
-| `paimon.toml` | 利用する世界樹の接続名など、プロファイル設定（認証情報は置かない） | 本人 |
+| `paimon.toml` | 世界樹の接続方式や MCP 接続名など、プロファイル設定（認証情報は置かない） | 本人 |
 | `IDENTITY.md` | エージェントの名前・役割・名乗り方 | 本人 |
 | `SOUL.md` | 価値観・対話の姿勢・本人との関わり方 | 本人（内省案は合意後） |
 | `AGENTS.md` | 作業手順・確認が必要な操作・記録の扱い | 本人 |
@@ -160,6 +160,7 @@ printf '$paimon %s\n/paimon %s\n' "$request" "$request"
 ```
 
 - [Codex](https://developers.openai.com/codex/skills/) では `$paimon`、[Antigravity](https://antigravity.google/docs/skills/) では `/paimon` で呼び出します。
+- MCP を使えない環境では、`paimon.toml` の `[irminsul]` に `transport = "remote"` を指定し、`irminsul remote` CLI で接続します（[準備と設定](docs/runtime.md#mcp-を使えない環境)）。
 - 別プロジェクトで使う場合は、汎用の [SKILL.md](.agents/skills/paimon/SKILL.md)（および内省用の [paimon-dreaming](.agents/skills/paimon-dreaming/SKILL.md)）をそのプロジェクトの `.agents/skills/` に配置します。CLI 更新後は `paimon skill check <配置先>/SKILL.md`（Dreaming 用は末尾に `dreaming`）で版ずれを確認できます。
 
 ### クライアント標準メモリとの共存・分離

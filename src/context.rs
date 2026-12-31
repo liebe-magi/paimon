@@ -1,4 +1,4 @@
-use crate::{profile::Profile, working};
+use crate::{config::Irminsul, profile::Profile, working};
 use std::fmt::Write;
 
 fn reference(output: &mut String, body: &str) {
@@ -14,13 +14,16 @@ pub fn preamble(profile: &Profile, title: &str) -> String {
         "# Paimon {title}\n\n\
          クライアントと作業対象のプロジェクトの指示を尊重し、既存の権限の範囲で行動する。\n"
     );
-    if let Some(tree) = &profile.config.irminsul {
-        writeln!(
+    match &profile.config.irminsul {
+        Some(Irminsul::Mcp { connection }) => writeln!(
             output,
-            "\n世界樹の MCP 接続は `{}` を使う。利用できない場合は別の接続に切り替えない。",
-            tree.connection
+            "\n世界樹の MCP 接続は `{connection}` を使う。利用できない場合は別の接続に切り替えない。"
         )
-        .unwrap();
+        .unwrap(),
+        Some(Irminsul::Remote) => output.push_str(
+            "\n世界樹には MCP ではなく、設定済みの `irminsul remote` CLI で接続する。利用できない場合は別の接続先・接続方式やローカル DB に切り替えない。\n",
+        ),
+        None => {}
     }
     output
 }

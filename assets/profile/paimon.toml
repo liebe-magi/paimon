@@ -1,5 +1,10 @@
 schema_version = 1
 
-# 世界樹を利用する場合は、クライアント側の MCP 接続名だけを指定する。
+# 世界樹を利用する場合は、クライアント側の MCP 接続名を指定する。
 # [irminsul]
 # connection = "irminsul"
+#
+# MCP を使えない環境では、代わりに irminsul remote CLI を指定する。
+# 接続先とトークンのファイルは Irminsul の環境変数で設定する。
+# [irminsul]
+# transport = "remote"
